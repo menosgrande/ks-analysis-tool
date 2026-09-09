@@ -14,6 +14,32 @@
         .view-box{flex:1;position:relative;background:#000;overflow:hidden;display:flex;align-items:stretch;justify-content:flex-start;}
         .view-box:first-child{border-right:1px solid var(--border);}
 
+        /* ============================================================
+        view-box (2Dビューア) 内オーバーレイの z-index 一覧 (M-1メモ)
+        ============================================================
+        view-box内には全面/部分カバーの絶対配置要素が複数積み重なっている。
+        新しい要素を追加する際は、ここに追記してから値を決めること。
+        「タップ/クリックが反応しない」系のバグは、ほぼ全てこの重なり順の
+        考慮漏れが原因だった(2026-09時点で4件)。
+
+          30  #drop-overlay        ドラッグ&ドロップ受付中のみ表示
+          25  #calib-click-layer   キャリブレーション操作中のみ表示
+          24  #empty-state         動画未読込時のみ表示(動画読込後は完全に消える)
+          22  #graph-mode-toggle   角度/角速度/角加速度切替ボタン(常時)
+          21  .tap-ripple          タップ演出(pointer-events:none、干渉しない)
+          19  #tap-select-layer    関節タップ選択用の全面レイヤー(常時)
+          15  #angle-labels        角度数値表示(pointer-events:none)
+          11  #graph-legend        グラフ凡例(pointer-events:none)
+          10  #graph-overlay       グラフ背景(pointer-events:none)
+           1  #three-container canvas / .viewport-controls子要素
+
+        ルール:
+        - クリック/タップを受け付ける要素は、同じ領域に重なる他の要素より
+          必ず高いz-indexにする(pointer-events:autoなだけでは不十分。
+          より手前の要素が先にイベントを受け取ってしまうため)
+        - 表示専用(操作を奪ってはいけない)要素には必ず pointer-events:none を付ける
+        ============================================================ */
+
         /* 動画未読込時のCTA */
         #empty-state{
             /* ★ z-index修正: #tap-select-layer(19)・#graph-mode-toggle(22)より前面にしないと、
