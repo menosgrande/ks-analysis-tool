@@ -1,0 +1,123 @@
+/* ============================================================
+   pose-math.test.js — pose-math.js の純粋関数に対する回帰テスト
+
+   実行方法: node --test pose-math.test.js
+   (Node.js 18+ 標準の node:test を使用。外部フレームワーク不要)
+
+   M-1の開発サイクル方針に従い、「設計してから網羅的にテストを書く」
+   のではなく、既存の既知の挙動（境界値・エッジケース）を先にテストとして
+   固定するところから始める。
+============================================================ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { calcAngle3D, _diffSeries, _MAX_DT_GAP } = require('./pose-math.js');
+
+// isReliablePoint は state.visibilityThreshold をグローバル参照するため、
+// テスト実行時は最小限の state をグローバルに用意する。
+global.state = { visibilityThreshold: 0.75 };
+const { isReliablePoint } = require('./pose-math.js');
+
+test('calcAngle3D: 直角 (90度)', () => {
+    const a = { x: 1, y: 0, z: 0 };
+    const b = { x: 0, y: 0, z: 0 };
+    const c = { x: 0, y: 1, z: 0 };
+    assert.ok(Math.abs(calcAngle3D(a, b, c) - 90) < 1e-9);
+});
+
+test('calcAngle3D: 直線 (180度)', () => {
+    const a = { x: -1, y: 0, z: 0 };
+    const b = { x: 0, y: 0, z: 0 };
+    const c = { x: 1, y: 0, z: 0 };
+    assert.ok(Math.abs(calcAngle3D(a, b, c) - 180) < 1e-9);
+});
+
+test('calcAngle3D: 完全に重なった点 (0度)', () => {
+    const a = { x: 1, y: 0, z: 0 };
+    const b = { x: 0, y: 0, z: 0 };
+    const c = { x: 1, y: 0, z: 0 };
+    assert.ok(Math.abs(calcAngle3D(a, b, c) - 0) < 1e-9);
+});
+
+test('calcAngle3D: null入力はnullを返す', () => {
+    assert.equal(calcAngle3D(null, { x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }), null);
+    assert.equal(calcAngle3D({ x: 0, y: 0, z: 0 }, null, { x: 1, y: 0, z: 0 }), null);
+    assert.equal(calcAngle3D({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, null), null);
+});
+
+test('calcAngle3D: a===b (ゼロベクトル) はnullを返す (ゼロ除算ガード)', () => {
+    const same = { x: 1, y: 1, z: 1 };
+    assert.equal(calcAngle3D(same, same, { x: 0, y: 0, z: 0 }), null);
+});
+
+test('calcAngle3D: 浮動小数点誤差でcosが1をわずかに超えてもNaNにならない', () => {
+    // 数値誤差ガード (Math.max/min) の回帰テスト
+    const a = { x: 1e-10, y: 0, z: 0 };
+    const b = { x: 0, y: 0, z: 0 };
+    const c = { x: 1, y: 0, z: 0 };
+    const result = calcAngle3D(a, b, c);
+    assert.ok(!Number.isNaN(result));
+});
+
+test('isReliablePoint: visibility閾値未満はfalse', () => {
+    assert.equal(isReliablePoint({ x: 0.5, y: 0.5, visibility: 0.5 }, null), false);
+});
+
+test('isReliablePoint: visibility閾値以上はtrue', () => {
+    assert.equal(isReliablePoint({ x: 0.5, y: 0.5, visibility: 0.9 }, null), true);
+});
+
+test('isReliablePoint: visibility未定義は1として扱われtrue', () => {
+    assert.equal(isReliablePoint({ x: 0.5, y: 0.5 }, null), true);
+});
+
+test('isReliablePoint: 画面端(マージン内)はfalse', () => {
+    assert.equal(isReliablePoint({ x: 0.005, y: 0.5, visibility: 1 }, null), false);
+    assert.equal(isReliablePoint({ x: 0.5, y: 0.995, visibility: 1 }, null), false);
+});
+
+test('isReliablePoint: 前フレームからの急激なジャンプはfalse', () => {
+    const prev = { x: 0.1, y: 0.1 };
+    const p = { x: 0.9, y: 0.9, visibility: 1 };
+    assert.equal(isReliablePoint(p, prev), false);
+});
+
+test('isReliablePoint: 前フレームがnull(最初のフレーム)はジャンプチェックをスキップ', () => {
+    const p = { x: 0.9, y: 0.9, visibility: 1 };
+    assert.equal(isReliablePoint(p, null), true);
+});
+
+test('_diffSeries: 等間隔の単純な差分 (30fps相当、_MAX_DT_GAP以内)', () => {
+    const values = [0, 10, 20, 30];
+    const times = [0, 1 / 30, 2 / 30, 3 / 30]; // 実際の動画フレーム間隔を想定
+    const result = _diffSeries(values, times);
+    assert.equal(result[0], null);
+    for (let i = 1; i < result.length; i++) {
+        assert.ok(Math.abs(result[i] - 300) < 1e-6); // (10-0)/(1/30) = 300
+    }
+});
+
+test('_diffSeries: null値を含む区間はnullのまま', () => {
+    const values = [0, null, 20];
+    const times = [0, 1, 2];
+    assert.deepEqual(_diffSeries(values, times), [null, null, null]);
+});
+
+test('_diffSeries: dtが不連続(_MAX_DT_GAP超)ならnull (AB/シーク直後の想定)', () => {
+    const values = [0, 10];
+    const times = [0, _MAX_DT_GAP + 0.1];
+    assert.deepEqual(_diffSeries(values, times), [null, null]);
+});
+
+test('_diffSeries: dtが0以下(逆行)ならnull', () => {
+    const values = [0, 10];
+    const times = [1, 1]; // dt = 0
+    assert.deepEqual(_diffSeries(values, times), [null, null]);
+
+    const valuesRev = [0, 10];
+    const timesRev = [1, 0]; // dt < 0 (逆行シーク相当)
+    assert.deepEqual(_diffSeries(valuesRev, timesRev), [null, null]);
+});
+
+test('_diffSeries: 空配列', () => {
+    assert.deepEqual(_diffSeries([], []), []);
+});

@@ -48,7 +48,9 @@
 
         /* 角度／角速度／角加速度 切替タブ */
         #graph-mode-toggle{
-            position:absolute;right:6px;bottom:calc(20% + 4px);z-index:11;
+            /* ★ z-index修正: #tap-select-layer(z-index:19)がview-box全体を覆っているため、
+               このボタン群がそれより手前(高いz-index)にないとタップが奪われてしまう */
+            position:absolute;right:6px;bottom:calc(20% + 4px);z-index:22;
             display:flex;gap:2px;background:rgba(0,0,0,0.5);border-radius:6px;padding:2px;
             pointer-events:auto;
         }
@@ -820,6 +822,12 @@
                 border-left: 2px solid transparent;
                 backdrop-filter: blur(4px);
                 -webkit-backdrop-filter: blur(4px);
+                /* ★ 親 #mobile-angle-overlay の pointer-events:none を個々のセルで上書き。
+                   これがないとタップイベントがそもそも要素に届かない */
+                pointer-events: auto;
+                cursor: pointer;
+                min-height: 44px; /* タップしやすいよう最小高さも確保 */
+                justify-content: center;
             }
 
             .mob-angle-cell.l-side { border-left-color: var(--accent-l); }

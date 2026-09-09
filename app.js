@@ -454,6 +454,16 @@
                         <span class="mob-angle-name">${joint.name}</span>
                         <span class="mob-angle-val" id="mob-val-${joint.id}">--.-°</span>
                     `;
+                    // ★ 数値セル自体をタップで選択可能にする（動画上タップ・サイドバー目ボタンと同じ処理）
+                    const selectHandler = (e) => {
+                        e.stopPropagation(); // tap-select-layer等への伝播を防ぐ
+                        toggleJoint(joint.id);
+                    };
+                    cell.addEventListener('click', selectHandler);
+                    cell.addEventListener('touchend', (e) => {
+                        e.preventDefault();
+                        selectHandler(e);
+                    }, { passive: false });
                     row.appendChild(cell);
                 });
                 overlay.appendChild(row);
@@ -543,23 +553,31 @@
         // --- 最近傍関節を探す ---
         // allJoints の pts[1]（頂点ランドマーク）と比較
         // 選択可能半径: 表示ピクセルで 60px（タップ精度を考慮した大きめの当たり判定）
-        const HIT_RADIUS_NORM = 0.12; // 正規化座標での許容距離
+        //
+        // ★ 修正: 以前は正規化座標(0〜1)のユークリッド距離をそのまま閾値0.12と比較していたが、
+        //   これは動画のアスペクト比によって実際のピクセル半径が非対称になる問題があった
+        //   （例: 縦長動画で横方向の許容ピクセル数が縦方向より狭くなり、タップが反応しにくい）。
+        //   renderW/renderH を使って正規化距離を実ピクセル距離に変換してから判定する。
+        const HIT_RADIUS_PX = 60; // 表示ピクセルでの許容半径（コメント記載の元々の意図値）
 
         function findNearestJoint(normX, normY) {
             const lm = state.lastValidFrame?.l;
             if (!lm) return null;
 
+            const vr = getVideoRenderRect();
+            if (!vr) return null;
+
             let best = null;
-            let bestDist = HIT_RADIUS_NORM;
+            let bestDistPx = HIT_RADIUS_PX;
 
             allJoints.forEach(j => {
                 const pt = lm[j.pts[1]];
                 if (!pt) return;
-                const dx = pt.x - normX;
-                const dy = pt.y - normY;
-                const dist = Math.sqrt(dx * dx + dy * dy);
-                if (dist < bestDist) {
-                    bestDist = dist;
+                const dxPx = (pt.x - normX) * vr.renderW;
+                const dyPx = (pt.y - normY) * vr.renderH;
+                const distPx = Math.sqrt(dxPx * dxPx + dyPx * dyPx);
+                if (distPx < bestDistPx) {
+                    bestDistPx = distPx;
                     best = j;
                 }
             });
