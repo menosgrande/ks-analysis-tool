@@ -16,7 +16,9 @@
 
         /* 動画未読込時のCTA */
         #empty-state{
-            position:absolute; inset:0; z-index:5;
+            /* ★ z-index修正: #tap-select-layer(19)・#graph-mode-toggle(22)より前面にしないと、
+               動画未読込時でもこれらのレイヤーが「動画を開く」ボタンのクリックを奪ってしまう */
+            position:absolute; inset:0; z-index:24;
             display:flex; flex-direction:column; align-items:center; justify-content:center;
             text-align:center; padding:24px; gap:4px;
             background:#0d1117;
