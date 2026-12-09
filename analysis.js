@@ -143,9 +143,45 @@ function pickNearestByY(candidates, tapY, thresholdPx = 28) {
     return bestDist <= thresholdPx ? best : null;
 }
 
+/* --- グラフ系列構築（M-1第5切り出し） ---
+   微分グラフ描画とグラフタップ選択で重複していた系列計算を一本化する。
+   _diffSeries は pose-math.js（ブラウザでは先行読み込みのグローバル、
+   Node では require）から参照する。 */
+const _diffSeriesRef = (typeof _diffSeries !== 'undefined')
+    ? _diffSeries
+    : require('./pose-math.js')._diffSeries;
+
+function buildDerivativeSeries(frames, jointIds, start, pos, mode) {
+    const times = [];
+    for (let i = start; i < pos; i++) times.push(frames[i].t);
+    const seriesByJoint = {};
+    const allValues = [];
+    jointIds.forEach(jointId => {
+        const angleSeries = [];
+        for (let i = start; i < pos; i++) {
+            const frame = frames[i];
+            angleSeries.push(frame.a ? (frame.a[jointId] ?? null) : null);
+        }
+        const velocitySeries = _diffSeriesRef(angleSeries, times);
+        const series = (mode === 'velocity') ? velocitySeries : _diffSeriesRef(velocitySeries, times);
+        seriesByJoint[jointId] = series;
+        series.forEach(v => { if (v != null) allValues.push(v); });
+    });
+    return { times, seriesByJoint, allValues, scale: robustAbsScale(allValues) };
+}
+
+/* グラフ座標変換（描画とタップ選択で同じ式を使うための一本化） */
+function angleToGraphY(angle, H) {
+    return H - (angle / 180) * (H * 0.8) - (H * 0.1);
+}
+
+function derivativeToGraphY(v, scale, H) {
+    return H / 2 - (v / scale) * (H * 0.45);
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         _percentile, _isIsolatedSpike, _SPIKE_JUMP_DEG, _SPIKE_RETURN_DEG,
-        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart, pickNearestByY,
+        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart, pickNearestByY, buildDerivativeSeries, angleToGraphY, derivativeToGraphY,
     };
 }

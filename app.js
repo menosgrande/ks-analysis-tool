@@ -2128,7 +2128,7 @@
         ctx.lineWidth = 1;
         ctx.font = "9px monospace";
         [45, 90, 135].forEach(angle => {
-            const y = H - (angle / 180) * (H * 0.8) - (H * 0.1);
+            const y = angleToGraphY(angle, H);
             ctx.strokeStyle = "rgba(255,255,255,0.15)";
             ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
             ctx.fillStyle = "rgba(255,255,255,0.3)";
@@ -2154,7 +2154,7 @@
                 prevT = frame.t;
 
                 const x = ((frame.t - t0) / windowSec) * W;
-                const y = H - (angle / 180) * (H * 0.8) - (H * 0.1);
+                const y = angleToGraphY(angle, H);
 
                 if (!started) { ctx.moveTo(x, y); started = true; }
                 else { ctx.lineTo(x, y); }
@@ -2166,27 +2166,9 @@
     /* _diffSeries / _MAX_DT_GAP は pose-math.js へ移動 (M-1) */
 
     function _drawDerivativeGraph(ctx, W, H, start, pos, t0, windowSec, mode) {
-        const times = [];
-        for (let i = start; i < pos; i++) times.push(state.history[i].t);
-
-        const finalSeries = {}; // jointId -> values[]
-        const allValues = [];
-
-        state.graphJoints.forEach(jointId => {
-            const angleSeries = [];
-            for (let i = start; i < pos; i++) {
-                const frame = state.history[i];
-                angleSeries.push(frame.a ? (frame.a[jointId] ?? null) : null);
-            }
-            const velocitySeries = _diffSeries(angleSeries, times);
-            const series = (mode === 'velocity') ? velocitySeries : _diffSeries(velocitySeries, times);
-            finalSeries[jointId] = series;
-            series.forEach(v => { if (v != null) allValues.push(v); });
-        });
-
-        // ★ Batch2: スケールは窓内最大ではなく絶対値p98基準（スパイク1点で潰れない）。
-        //   範囲外の点は端に▲マーカーで示す（値を隠さない）
-        const scale = robustAbsScale(allValues);
+        // ★ M-1第5: 系列構築とp98スケールは analysis.js の buildDerivativeSeries へ
+        const { times, seriesByJoint: finalSeries, scale } =
+            buildDerivativeSeries(state.history, state.graphJoints, start, pos, mode);
         const unit = mode === 'velocity' ? '°/s' : '°/s²';
 
         // ガイドライン：0 を中心に上下対称
@@ -2195,7 +2177,7 @@
         ctx.lineWidth = 1;
         ctx.font = "9px monospace";
         [scale, scale / 2, 0, -scale / 2, -scale].forEach(v => {
-            const y = H / 2 - (v / scale) * (H * 0.45);
+            const y = derivativeToGraphY(v, scale, H);
             ctx.strokeStyle = v === 0 ? "rgba(255,255,255,0.3)" : "rgba(255,255,255,0.15)";
             ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
             ctx.fillStyle = "rgba(255,255,255,0.3)";
@@ -2217,7 +2199,7 @@
                 const v = series[k];
                 if (v == null) { started = false; continue; } // 不連続点で線を切る
                 const x = ((times[k] - t0) / windowSec) * W;
-                const yRaw = H / 2 - (v / scale) * (H * 0.45);
+                const yRaw = derivativeToGraphY(v, scale, H);
                 const y = Math.max(3, Math.min(H - 3, yRaw));
                 if (!started) { ctx.moveTo(x, y); started = true; }
                 else { ctx.lineTo(x, y); }
@@ -2275,30 +2257,16 @@
                 const frame = state.history[idx];
                 const angle = frame.a ? frame.a[jointId] : null;
                 if (angle == null) return;
-                candidates.push({ id: jointId, y: H - (angle / 180) * (H * 0.8) - (H * 0.1) });
+                candidates.push({ id: jointId, y: angleToGraphY(angle, H) });
             });
         } else {
-            const times = [];
-            for (let i = start; i < pos; i++) times.push(state.history[i].t);
-            const allValues = [];
-            const seriesByJoint = {};
-            state.graphJoints.forEach(jointId => {
-                const angleSeries = [];
-                for (let i = start; i < pos; i++) {
-                    const frame = state.history[i];
-                    angleSeries.push(frame.a ? (frame.a[jointId] ?? null) : null);
-                }
-                const vel = _diffSeries(angleSeries, times);
-                const series = (mode === 'velocity') ? vel : _diffSeries(vel, times);
-                seriesByJoint[jointId] = series;
-                series.forEach(v => { if (v != null) allValues.push(v); });
-            });
-            const scale = robustAbsScale(allValues);
+            const { seriesByJoint, scale } =
+                buildDerivativeSeries(state.history, state.graphJoints, start, pos, mode);
             const k = idx - start;
             state.graphJoints.forEach(jointId => {
                 const v = seriesByJoint[jointId][k];
                 if (v == null) return;
-                const yRaw = H / 2 - (v / scale) * (H * 0.45);
+                const yRaw = derivativeToGraphY(v, scale, H);
                 candidates.push({ id: jointId, y: Math.max(3, Math.min(H - 3, yRaw)) });
             });
         }
@@ -2879,11 +2847,7 @@
     /* ------------------------------------------------------------
     7. 時刻フォーマット
     ------------------------------------------------------------ */
-    function formatTime(s) {
-        const m = Math.floor(s / 60);
-        const sec = Math.floor(s % 60);
-        return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
-    }
+    /* formatTime は pose-math.js へ移動 (M-1第5切り出し) */
 
     /* ------------------------------------------------------------
     8. 再生速度ボタン
@@ -3501,42 +3465,12 @@
         }
         _showUnsavedBadge(false);
 
-        const hasAB = state.repeatA !== null && state.repeatB !== null;
-        const lines = [];
+        // ★ M-1第5: CSV構築は session.js の buildAngleCsv へ（BOMとDLはここで担う）
+        const ab = (state.repeatA !== null && state.repeatB !== null)
+            ? { a: state.repeatA, b: state.repeatB } : null;
+        const csv = buildAngleCsv(state.history, allJoints, ab);
 
-        // ヘッダー行: A/B区間マーカー列＋関節ごとのreliable列を末尾に追加（★ Batch3）
-        lines.push("Time(s)," + allJoints.map(j => j.name).join(",") + ",AB_Marker," +
-            allJoints.map(j => j.name + "_reliable").join(","));
-
-        state.history.forEach(frame => {
-            const t = frame.t ?? frame.time ?? 0;
-            const row = [ t.toFixed(3) ];
-            allJoints.forEach(j => {
-                const val = (frame.a && frame.a[j.id] !== undefined)
-                    ? frame.a[j.id]
-                    : (frame.angles ? frame.angles[j.id] : null);
-                row.push(val !== null && val !== undefined ? val.toFixed(2) : "");
-            });
-            // AB_Marker 列: A点=A, B点=B, 区間内=loop, それ以外は空欄
-            let marker = "";
-            if (hasAB) {
-                if (Math.abs(t - state.repeatA) < 0.02) marker = "A";
-                else if (Math.abs(t - state.repeatB) < 0.02) marker = "B";
-                else if (t > state.repeatA && t < state.repeatB) marker = "loop";
-            }
-            row.push(marker);
-            // ★ Batch3: 関節reliable = 点単位rが全点true かつ worldが存在する。
-            //   rが無い旧データは空欄（推測で埋めない）
-            const hasWorld = Array.isArray(frame.w) && frame.w.length > 0;
-            allJoints.forEach(j => {
-                if (!Array.isArray(frame.r)) { row.push(""); return; }
-                const rel = hasWorld && j.pts.every(i => frame.r[i] === true);
-                row.push(rel ? "1" : "0");
-            });
-            lines.push(row.join(","));
-        });
-
-        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
         // ★ Batch3: 動画名の拡張子を除去（analysis_xxx.mp4.csv になるのを防ぐ）
         const baseName = (state.currentFileName || 'data').replace(/\.[^.]+$/, '');
         _download(blob, `analysis_${baseName}.csv`);

@@ -220,3 +220,10 @@ test('jitterRms: 定数系列は0、不足時はnull', () => {
     assert.equal(jitterRms([5, 5, 5, 5]), 0);
     assert.equal(jitterRms([5, null, 5]), null);
 });
+
+test('formatTime: mm:ss形式', () => {
+    const { formatTime } = require('./pose-math.js');
+    assert.equal(formatTime(0), '00:00');
+    assert.equal(formatTime(65), '01:05');
+    assert.equal(formatTime(600), '10:00');
+});

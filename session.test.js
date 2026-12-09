@@ -132,3 +132,25 @@ test('maxHistory: 許容値のみ復元される', () => {
     const bad = normalizeSessionMeta({ settings: { maxHistory: 12345 } }, JOINTS);
     assert.equal(bad.settings.maxHistory, null);
 });
+
+test('buildAngleCsv: ヘッダー・ABマーカー・reliable列', () => {
+    const { buildAngleCsv } = require('./session.js');
+    const joints = [{ id: 'elbow_l', name: '左肘', pts: [11, 13, 15] }];
+    const frames = [
+        { t: 0, a: { elbow_l: 10 }, w: [{}], r: Array(33).fill(true) },
+        { t: 0.5, a: { elbow_l: null }, w: null, r: Array(33).fill(true) },
+        { t: 1, a: { elbow_l: 30 } },
+    ];
+    const csv = buildAngleCsv(frames, joints, { a: 0, b: 1 });
+    const lines = csv.split('\n');
+    assert.equal(lines[0], 'Time(s),左肘,AB_Marker,左肘_reliable');
+    assert.equal(lines[1], '0.000,10.00,A,1');
+    assert.equal(lines[2], '0.500,,loop,0');
+    assert.equal(lines[3], '1.000,30.00,B,');
+});
+
+test('buildAngleCsv: ABなしではマーカー空欄', () => {
+    const { buildAngleCsv } = require('./session.js');
+    const csv = buildAngleCsv([{ t: 0, a: { x: 1 } }], [{ id: 'x', name: 'X', pts: [0] }], null);
+    assert.equal(csv.split('\n')[1], '0.000,1.00,,');
+});

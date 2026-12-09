@@ -129,3 +129,29 @@ test('pickNearestByY: 閾値外はnull', () => {
     assert.equal(pickNearestByY([{ id: 'a', y: 10 }], 100), null);
     assert.equal(pickNearestByY([], 50), null);
 });
+
+test('buildDerivativeSeries: velocityは角度の微分、accelは2階微分', () => {
+    const { buildDerivativeSeries } = require('./analysis.js');
+    const frames = [0, 10, 30, 60].map((a, i) => ({ t: i * 0.1, a: { elbow_l: a } }));
+    const vel = buildDerivativeSeries(frames, ['elbow_l'], 0, 4, 'velocity');
+    assert.deepEqual(vel.times, frames.map(f => f.t));
+    assert.equal(vel.seriesByJoint.elbow_l[1], 100);
+    assert.equal(vel.seriesByJoint.elbow_l[2], 200);
+    const acc = buildDerivativeSeries(frames, ['elbow_l'], 0, 4, 'accel');
+    assert.equal(acc.seriesByJoint.elbow_l[2], 1000);
+    assert.ok(vel.scale > 0);
+});
+
+test('buildDerivativeSeries: 欠損はnullのまま伝播する', () => {
+    const { buildDerivativeSeries } = require('./analysis.js');
+    const frames = [{ t: 0, a: { elbow_l: 10 } }, { t: 0.1, a: { elbow_l: null } }, { t: 0.2, a: { elbow_l: 30 } }];
+    const vel = buildDerivativeSeries(frames, ['elbow_l'], 0, 3, 'velocity');
+    assert.deepEqual(vel.seriesByJoint.elbow_l, [null, null, null]);
+});
+
+test('angleToGraphY / derivativeToGraphY: 既存の描画式と一致', () => {
+    const { angleToGraphY, derivativeToGraphY } = require('./analysis.js');
+    assert.equal(angleToGraphY(90, 100), 100 - (90 / 180) * 80 - 10);
+    assert.equal(derivativeToGraphY(0, 200, 100), 50);
+    assert.equal(derivativeToGraphY(200, 200, 100), 50 - 45);
+});
