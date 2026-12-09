@@ -122,7 +122,7 @@ function normalizeSessionMeta(data, validJointIds) {
                 ? Math.min(150, Math.max(5, Math.round(s.trailLength))) : null,
             showDots: typeof s.showDots === 'boolean' ? s.showDots : null,
             relativeOriginMode: typeof s.relativeOriginMode === 'boolean' ? s.relativeOriginMode : null,
-            graphMode: ['angle', 'velocity', 'accel'].includes(s.graphMode) ? s.graphMode : null,
+            graphMode: ['angle', 'velocity', 'accel', 'angleangle'].includes(s.graphMode) ? s.graphMode : null,
             graphJoints: Array.isArray(s.graphJoints)
                 ? s.graphJoints.filter(id => valid.has(id)) : null,
             visibleJoints: Array.isArray(s.visibleJoints)
@@ -316,12 +316,62 @@ function buildAngleCsv(frames, joints, ab) {
     return lines.join("\n");
 }
 
+/* --- TRC書き出し（OpenSim互換、M-1第5の続き／標準出力形式） ---
+   world座標（メートル、腰中心原点）を TRC 形式に変換する。
+   座標変換: MediaPipe world（x右・y下・z手前が負方向）→ TRC/OpenSim系
+   （X右・Y上・Z前方）として X=x, Y=-y, Z=-z を適用する。
+   w を持たないフレームは除外し、Frame# は1から振り直す。Time は先頭フレーム基準。 */
+const TRC_MARKER_NAMES = [
+    'nose', 'left_eye_inner', 'left_eye', 'left_eye_outer',
+    'right_eye_inner', 'right_eye', 'right_eye_outer',
+    'left_ear', 'right_ear', 'mouth_left', 'mouth_right',
+    'left_shoulder', 'right_shoulder', 'left_elbow', 'right_elbow',
+    'left_wrist', 'right_wrist', 'left_pinky', 'right_pinky',
+    'left_index', 'right_index', 'left_thumb', 'right_thumb',
+    'left_hip', 'right_hip', 'left_knee', 'right_knee',
+    'left_ankle', 'right_ankle', 'left_heel', 'right_heel',
+    'left_foot_index', 'right_foot_index',
+];
+
+function buildTrc(frames, filename) {
+    const valid = frames.filter(f => f && Array.isArray(f.w) && f.w.length === 33);
+    if (!valid.length) return null;
+    const times = valid.map(f => f.t ?? 0);
+    let rate = 30;
+    if (times.length > 1) {
+        const dts = [];
+        for (let i = 1; i < times.length; i++) {
+            const d = times[i] - times[i - 1];
+            if (d > 0 && d <= 0.5) dts.push(d);
+        }
+        if (dts.length) {
+            dts.sort((a, b) => a - b);
+            rate = Math.round(1 / dts[Math.floor(dts.length / 2)]);
+        }
+    }
+    const t0 = times[0];
+    const lines = [];
+    lines.push(`PathFileType\t4\t(X/Y/Z)\t${filename || 'ks_analysis.trc'}`);
+    lines.push('DataRate\tCameraRate\tNumFrames\tNumMarkers\tUnits\tOrigDataRate\tOrigDataStartFrame\tOrigNumFrames');
+    lines.push(`${rate}\t${rate}\t${valid.length}\t33\tm\t${rate}\t1\t${valid.length}`);
+    lines.push('Frame#\tTime\t' + TRC_MARKER_NAMES.join('\t\t\t'));
+    lines.push('\t\t' + TRC_MARKER_NAMES.map((_, i) => `X${i + 1}\tY${i + 1}\tZ${i + 1}`).join('\t'));
+    valid.forEach((f, idx) => {
+        const cells = [String(idx + 1), (times[idx] - t0).toFixed(4)];
+        f.w.forEach(pt => {
+            cells.push(pt.x.toFixed(6), (-pt.y).toFixed(6), (-pt.z).toFixed(6));
+        });
+        lines.push(cells.join('\t'));
+    });
+    return lines.join('\n') + '\n';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         _SESSION_FORMAT_VERSION, _IMPORT_MAX_FRAMES, _IMPORT_MAX_BYTES, _LANDMARK_COUNT,
         buildSessionMeta, normalizeSessionMeta, _sanitizeSegments, _sanitizeCalibration,
         _validateLandmarkArray, _validateAngles, _validateReliability,
         validateImportedData, normalizeImportedData,
-        buildAngleCsv,
+        buildAngleCsv, buildTrc, TRC_MARKER_NAMES,
     };
 }

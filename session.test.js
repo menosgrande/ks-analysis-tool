@@ -154,3 +154,26 @@ test('buildAngleCsv: ABなしではマーカー空欄', () => {
     const csv = buildAngleCsv([{ t: 0, a: { x: 1 } }], [{ id: 'x', name: 'X', pts: [0] }], null);
     assert.equal(csv.split('\n')[1], '0.000,1.00,,');
 });
+
+test('buildTrc: ヘッダー・座標変換・w無しフレーム除外', () => {
+    const { buildTrc } = require('./session.js');
+    const w = Array.from({ length: 33 }, () => ({ x: 0.1, y: -0.2, z: 0.3 }));
+    const frames = [
+        { t: 1.0, w },
+        { t: 1.033, w: null },
+        { t: 1.066, w },
+    ];
+    const trc = buildTrc(frames, 'test.trc');
+    const lines = trc.split('\n');
+    assert.ok(lines[0].startsWith('PathFileType\t4\t(X/Y/Z)\ttest.trc'));
+    assert.ok(lines[2].includes('\t2\t33\tm\t'));
+    assert.ok(lines[3].includes('left_shoulder'));
+    const row1 = lines[5].split('\t');
+    assert.equal(row1[0], '1');
+    assert.equal(row1[1], '0.0000');
+    assert.equal(row1[2], '0.100000');
+    assert.equal(row1[3], '0.200000'); // Y = -y
+    assert.equal(row1[4], '-0.300000'); // Z = -z
+    assert.equal(lines[6].split('\t')[0], '2');
+    assert.equal(buildTrc([{ t: 0, w: null }], 'x.trc'), null);
+});
