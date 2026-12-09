@@ -10,6 +10,7 @@
         activeTrailIndex: null,   // 軌道ボタン → 2D/3D trail
         graphJoints: [],
         graphMode: 'angle', // 'angle' | 'velocity' | 'accel' — グラフ表示モード
+        postProcessMode: 'none', // 'none' | 'standard' | 'oneeuro' — 角度系列の後処理（グラフ・ROM・CSVに適用。生値はa0に保持）
         visibleJoints: new Set(),
         emaAlpha: 0.5,
         trailLength: 30,
@@ -2103,10 +2104,11 @@
         const t0 = endTime - WINDOW_SEC;
 
         const mode = state.graphMode || 'angle';
+        const view = _graphViewFrames(start, pos);
         if (mode === 'angle') {
-            _drawAngleGraph(ctx, W, H, start, pos, t0, WINDOW_SEC);
+            _drawAngleGraph(ctx, W, H, view.frames, view.localStart, view.localPos, t0, WINDOW_SEC);
         } else {
-            _drawDerivativeGraph(ctx, W, H, start, pos, t0, WINDOW_SEC, mode);
+            _drawDerivativeGraph(ctx, W, H, view.frames, view.localStart, view.localPos, t0, WINDOW_SEC, mode);
         }
         _updateGraphLegend();
 
@@ -2121,8 +2123,20 @@
         ctx.restore();
     }
 
+    /* 後処理済みグラフ用フレーム列。フィルタの端効果を避けるため窓の手前
+       30フレームを含めて処理し、描画範囲の開始位置（localStart）を返す。 */
+    function _graphViewFrames(start, pos) {
+        if (!state.postProcessMode || state.postProcessMode === 'none') {
+            return { frames: state.history, localStart: start, localPos: pos };
+        }
+        const lead = Math.max(0, start - 30);
+        const slice = state.history.slice(lead, pos);
+        const processed = applyPostProcessing(slice, state.graphJoints, state.postProcessMode);
+        return { frames: processed, localStart: start - lead, localPos: processed.length };
+    }
+
     /* --- 角度グラフ（従来通り、0〜180° 固定スケール） --- */
-    function _drawAngleGraph(ctx, W, H, start, pos, t0, windowSec) {
+    function _drawAngleGraph(ctx, W, H, frames, start, pos, t0, windowSec) {
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.lineWidth = 1;
@@ -2145,7 +2159,7 @@
             let started = false;
             let prevT = null;
             for (let i = start; i < pos; i++) {
-                const frame = state.history[i];
+                const frame = frames[i];
                 const angle = frame.a ? frame.a[jointId] : null; // ★ Bug-O fix: .a が undefined の場合ガード
                 // ★ Batch1: 欠損区間を線でつながない（微分グラフと同じく切断する）
                 if (angle == null) { started = false; prevT = null; continue; }
@@ -2165,10 +2179,10 @@
 
     /* _diffSeries / _MAX_DT_GAP は pose-math.js へ移動 (M-1) */
 
-    function _drawDerivativeGraph(ctx, W, H, start, pos, t0, windowSec, mode) {
+    function _drawDerivativeGraph(ctx, W, H, frames, start, pos, t0, windowSec, mode) {
         // ★ M-1第5: 系列構築とp98スケールは analysis.js の buildDerivativeSeries へ
         const { times, seriesByJoint: finalSeries, scale } =
-            buildDerivativeSeries(state.history, state.graphJoints, start, pos, mode);
+            buildDerivativeSeries(frames, state.graphJoints, start, pos, mode);
         const unit = mode === 'velocity' ? '°/s' : '°/s²';
 
         // ガイドライン：0 を中心に上下対称
@@ -2249,19 +2263,20 @@
         if (pos - start < 2) return;
         const idx = Math.max(start, Math.min(pos - 1, _histBinarySearch(state.history, tapT)));
 
-        // タップ位置に最も近い系列を選ぶ
+        // タップ位置に最も近い系列を選ぶ（描画と同じ後処理済み系列で判定）
         const mode = state.graphMode || 'angle';
+        const view = _graphViewFrames(start, pos);
         const candidates = [];
         if (mode === 'angle') {
             state.graphJoints.forEach(jointId => {
-                const frame = state.history[idx];
-                const angle = frame.a ? frame.a[jointId] : null;
+                const frame = view.frames[view.localStart + (idx - start)];
+                const angle = frame && frame.a ? frame.a[jointId] : null;
                 if (angle == null) return;
                 candidates.push({ id: jointId, y: angleToGraphY(angle, H) });
             });
         } else {
             const { seriesByJoint, scale } =
-                buildDerivativeSeries(state.history, state.graphJoints, start, pos, mode);
+                buildDerivativeSeries(view.frames, state.graphJoints, view.localStart, view.localPos, mode);
             const k = idx - start;
             state.graphJoints.forEach(jointId => {
                 const v = seriesByJoint[jointId][k];
@@ -3210,6 +3225,14 @@
     }
 
     // 履歴上限セレクト（即時反映。セッションmetaにも保存される）
+        const postProcessSel = document.getElementById('postprocess-select');
+        if (postProcessSel) {
+            postProcessSel.addEventListener('change', (e) => {
+                state.postProcessMode = e.target.value;
+                drawGraph();
+            });
+        }
+
         const historyCapSel = document.getElementById('history-cap-select');
         if (historyCapSel) {
             historyCapSel.addEventListener('change', (e) => {
@@ -3468,7 +3491,8 @@
         // ★ M-1第5: CSV構築は session.js の buildAngleCsv へ（BOMとDLはここで担う）
         const ab = (state.repeatA !== null && state.repeatB !== null)
             ? { a: state.repeatA, b: state.repeatB } : null;
-        const csv = buildAngleCsv(state.history, allJoints, ab);
+        const csvFrames = applyPostProcessing(state.history, allJoints.map(j => j.id), state.postProcessMode);
+        const csv = buildAngleCsv(csvFrames, allJoints, ab);
 
         const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
         // ★ Batch3: 動画名の拡張子を除去（analysis_xxx.mp4.csv になるのを防ぐ）
@@ -3541,7 +3565,8 @@
     /* ROM集計の実体は analysis.js（M-1第3切り出し）。
        有効率・中央値・p5–p95頑健ROM・孤立スパイク疑いを含む。 */
     function computeROM(frames) {
-        return computeRomSummary(frames, allJoints);
+        const target = applyPostProcessing(frames, allJoints.map(j => j.id), state.postProcessMode);
+        return computeRomSummary(target, allJoints);
     }
 
     function renderRomReport() {
@@ -3861,6 +3886,7 @@ self.onmessage = async function(e) {
             showDots: state.showDots,
             relativeOriginMode: state.relativeOriginMode,
             graphMode: state.graphMode,
+            postProcessMode: state.postProcessMode,
             graphJoints: state.graphJoints,
             visibleJoints: [...state.visibleJoints],
             modelComplexity: document.getElementById('model-complexity-select')?.value || null,
@@ -3953,6 +3979,7 @@ self.onmessage = async function(e) {
             if (st.graphJoints !== null) state.graphJoints = st.graphJoints;
             if (st.visibleJoints !== null) state.visibleJoints = new Set(st.visibleJoints);
             if (st.graphMode !== null) state.graphMode = st.graphMode;
+            if (st.postProcessMode !== null) state.postProcessMode = st.postProcessMode;
             if (st.maxHistory !== null) state.maxHistory = st.maxHistory;
             if (st.modelComplexity) {
                 const sel = document.getElementById('model-complexity-select');
@@ -3978,6 +4005,7 @@ self.onmessage = async function(e) {
         const setText = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
         const setChecked = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
         setVal('history-cap-select', String(state.maxHistory));
+        setVal('postprocess-select', state.postProcessMode || 'none');
         setVal('ema-slider', state.emaAlpha);
         setText('ema-val-label', state.emaAlpha.toFixed(2));
         setVal('vis-slider', state.visibilityThreshold);

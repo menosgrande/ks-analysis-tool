@@ -179,9 +179,57 @@ function derivativeToGraphY(v, scale, H) {
     return H / 2 - (v / scale) * (H * 0.45);
 }
 
+/* --- 後処理パイプライン（標準手法の組み込み） ---
+   mode: 'none'（現行）| 'standard'（補間→Hampel→ゼロ位相Butterworth）
+         | 'oneeuro'（One Euro Filter）
+   パラメータは初期値。実データ評価（B-1）で再調整する前提で、
+   生値は history の a0 に保持されるためいつでも戻せる。 */
+const _POSTPROCESS_PARAMS = {
+    maxGapSec: 0.2,        // これ以下の欠損だけ線形補間（約6フレーム@30fps）
+    hampelHalfWindow: 3,
+    hampelSigma: 3,
+    butterworthCutoffHz: 6, // Pose2Sim既定の filter_cutoff=6 に合わせた初期値
+    oneEuro: { minCutoff: 1.0, beta: 0.01, dCutoff: 1.0 },
+};
+
+const _pmRef = (typeof interpolateGaps !== 'undefined')
+    ? { interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt }
+    : require('./pose-math.js');
+
+function postProcessAngleSeries(values, times, mode) {
+    if (mode === 'standard') {
+        let v = _pmRef.interpolateGaps(values, times, _POSTPROCESS_PARAMS.maxGapSec);
+        v = _pmRef.hampelFilter(v, _POSTPROCESS_PARAMS.hampelHalfWindow, _POSTPROCESS_PARAMS.hampelSigma);
+        const dt = _pmRef.medianDt(times);
+        if (dt) v = _pmRef.butterworthZeroPhase(v, _POSTPROCESS_PARAMS.butterworthCutoffHz, 1 / dt);
+        return v;
+    }
+    if (mode === 'oneeuro') {
+        return _pmRef.oneEuroSeries(values, times, _POSTPROCESS_PARAMS.oneEuro);
+    }
+    return values.slice();
+}
+
+/* frames の a（角度）だけを後処理した新しい配列を返す（他フィールドは共有）。
+   グラフ・ROM・CSV の表示系がこれを通す。生データ自体は書き換えない。 */
+function applyPostProcessing(frames, jointIds, mode) {
+    if (!mode || mode === 'none' || frames.length === 0) return frames;
+    const times = frames.map(f => f.t ?? f.time ?? 0);
+    const processed = {};
+    jointIds.forEach(id => {
+        const values = frames.map(f => (f.a && f.a[id] !== undefined) ? f.a[id] : null);
+        processed[id] = postProcessAngleSeries(values, times, mode);
+    });
+    return frames.map((f, i) => {
+        const a = Object.assign({}, f.a);
+        jointIds.forEach(id => { a[id] = processed[id][i]; });
+        return Object.assign({}, f, { a });
+    });
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         _percentile, _isIsolatedSpike, _SPIKE_JUMP_DEG, _SPIKE_RETURN_DEG,
-        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart, pickNearestByY, buildDerivativeSeries, angleToGraphY, derivativeToGraphY,
+        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart, pickNearestByY, buildDerivativeSeries, angleToGraphY, derivativeToGraphY, postProcessAngleSeries, applyPostProcessing, _POSTPROCESS_PARAMS,
     };
 }

@@ -155,3 +155,24 @@ test('angleToGraphY / derivativeToGraphY: 既存の描画式と一致', () => {
     assert.equal(derivativeToGraphY(0, 200, 100), 50);
     assert.equal(derivativeToGraphY(200, 200, 100), 50 - 45);
 });
+
+test('postProcessAngleSeries standard: 補間＋スパイク除去＋平滑化', () => {
+    const { postProcessAngleSeries } = require('./analysis.js');
+    const times = Array.from({ length: 31 }, (_, i) => i / 30);
+    const values = times.map((_, i) => 50 + 20 * Math.sin(i / 5));
+    values[10] = null; values[11] = null; // 短い欠損
+    values[20] += 60; // 孤立スパイク
+    const out = postProcessAngleSeries(values, times, 'standard');
+    assert.ok(out[10] != null && out[11] != null, '短い欠損が補間される');
+    assert.ok(Math.abs(out[20] - (50 + 20 * Math.sin(20 / 5))) < 5, 'スパイクが除去される');
+});
+
+test('applyPostProcessing: noneでは元の配列を返し、standardではaだけ差し替える', () => {
+    const { applyPostProcessing } = require('./analysis.js');
+    const frames = Array.from({ length: 10 }, (_, i) => ({ t: i / 30, a: { elbow_l: 50 }, a0: { elbow_l: 50 } }));
+    assert.equal(applyPostProcessing(frames, ['elbow_l'], 'none'), frames);
+    const out = applyPostProcessing(frames, ['elbow_l'], 'standard');
+    assert.notEqual(out, frames);
+    assert.equal(out[0].a0.elbow_l, 50);
+    assert.equal(frames[0].a.elbow_l, 50);
+});

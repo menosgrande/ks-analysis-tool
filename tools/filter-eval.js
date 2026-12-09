@@ -21,8 +21,9 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { calcAngle3D, applySavitzkyGolay, emaSeries, jitterRms } = require(path.join(__dirname, '..', 'pose-math.js'));
-const { _isIsolatedSpike } = require(path.join(__dirname, '..', 'analysis.js'));
+const { calcAngle3D, applySavitzkyGolay, emaSeries, jitterRms,
+    interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt } = require(path.join(__dirname, '..', 'pose-math.js'));
+const { _isIsolatedSpike, _POSTPROCESS_PARAMS } = require(path.join(__dirname, '..', 'analysis.js'));
 
 // app.js の allJoints と同じ定義（id と pts のみ）
 const JOINTS = [
@@ -49,6 +50,8 @@ function anglesForVariant(frames, variant) {
         coords.push(['x', 'y', 'z'].map(axis =>
             frames.map(f => (f.w && f.w[lm]) ? f.w[lm][axis] : null)));
     }
+    const times = frames.map(f => f.t ?? 0);
+    const dt = medianDt(times);
     const smooth = (series) => {
         switch (variant) {
             case 'raw': return series;
@@ -58,6 +61,13 @@ function anglesForVariant(frames, variant) {
             case 'sg5': return applySavitzkyGolay(series, 5);
             case 'sg7': return applySavitzkyGolay(series, 7);
             case 'sg9': return applySavitzkyGolay(series, 9);
+            case 'oneeuro': return oneEuroSeries(series, times, { minCutoff: 1.0, beta: 5, dCutoff: 1.0 }); // 座標(m)スケール用。本体の角度レベル適用とはbetaが異なる
+            case 'bw6': return dt ? butterworthZeroPhase(series, 6, 1 / dt) : series.slice();
+            case 'std': {
+                let x = interpolateGaps(series, times, _POSTPROCESS_PARAMS.maxGapSec);
+                x = hampelFilter(x, _POSTPROCESS_PARAMS.hampelHalfWindow, _POSTPROCESS_PARAMS.hampelSigma);
+                return dt ? butterworthZeroPhase(x, _POSTPROCESS_PARAMS.butterworthCutoffHz, 1 / dt) : x;
+            }
             default: throw new Error('unknown variant: ' + variant);
         }
     };
@@ -123,7 +133,7 @@ function main() {
         console.error(`world座標を持つフレームが不足しています（${frames.length}件）。動画解析後のセッションJSONを指定してください。`);
         process.exit(1);
     }
-    const variants = ['raw', 'ema0.3', 'ema0.5', 'ema0.7', 'sg5', 'sg7', 'sg9'];
+    const variants = ['raw', 'ema0.3', 'ema0.5', 'ema0.7', 'sg5', 'sg7', 'sg9', 'oneeuro', 'bw6', 'std'];
     const byVariant = {};
     for (const v of variants) byVariant[v] = anglesForVariant(frames, v);
 
