@@ -1232,7 +1232,7 @@
         return state.smoothedLandmarks;
     }
 
-    const a = state.emaAlpha;
+    const a = clampEmaAlpha(state.emaAlpha); // a=0での凍結を防ぐ（pose-math.js）
     for (let i = 0; i < safe.length; i++) {
         const src2 = safe[i];
         const dst = state.smoothedLandmarks[i];
@@ -1256,7 +1256,7 @@
             return state.smoothedWorldLandmarks;
         }
 
-        const a = state.emaAlpha;
+        const a = clampEmaAlpha(state.emaAlpha); // a=0での凍結を防ぐ（pose-math.js）
         for (let i = 0; i < safe.length; i++) {
             const src2 = safe[i];
             const dst = state.smoothedWorldLandmarks[i];
@@ -1298,7 +1298,12 @@
 
         state.isEmaResetTriggered = false;
 
-        const worldFor3D = worldLocal || state.lastWorldLocal || [];
+        // ★ Batch1: 記録に使ってよいのはこのフレームで得たworldだけ。
+        //   world欠落時に前回world（lastWorldLocal）から角度を再計算して記録すると
+        //   平坦区間＋復帰時の段差が混入するため、記録用と表示用を分離する。
+        //   3D表示は従来通り前回worldでフォールバックする。
+        const freshWorld = hasFreshWorld(worldLocal) ? worldLocal : null;
+        const worldFor3D = freshWorld || state.lastWorldLocal || [];
         const angles = {};
         const rawAngles = {}; // ★ M-1: reliability判定前の角度（a0としてcompactFrameへ）
         const prevLm = state.lastReliableLandmarks;
@@ -1319,8 +1324,10 @@
 
             let angle = null;
             let rawAngle = null; // reliabilityゲートを通さず、座標さえあれば計算する角度
-            if (worldFor3D.length > 0) {
-                const w1 = worldFor3D[j.pts[0]], w2 = worldFor3D[j.pts[1]], w3 = worldFor3D[j.pts[2]];
+            // ★ Batch1: 角度は新鮮なworldがあるフレームでのみ計算・記録する。
+            //   world欠落フレームは a/a0 とも null（欠損として正直に残す）。
+            if (freshWorld) {
+                const w1 = freshWorld[j.pts[0]], w2 = freshWorld[j.pts[1]], w3 = freshWorld[j.pts[2]];
                 if (w1 && w2 && w3) {
                     let a = calcAngle3D(w1, w2, w3);
                     if (a !== null) {
@@ -1349,12 +1356,14 @@
                 y: parseFloat(p.y.toFixed(4)),
                 visibility: parseFloat((p.visibility ?? 1).toFixed(2))
             }) : null),
-            w: worldFor3D.map(p => p ? ({
+            // ★ Batch1: world欠落フレームは w:null で記録する（前回worldの複製を残さない）。
+            //   import側は w:null を [] として正規化するため旧形式互換は保たれる。
+            w: freshWorld ? freshWorld.map(p => p ? ({
                 x: parseFloat(p.x.toFixed(4)),
                 y: parseFloat(p.y.toFixed(4)),
                 z: parseFloat(p.z.toFixed(4)),
                 visibility: parseFloat((p.visibility ?? 1).toFixed(2))
-            }) : null),
+            }) : null) : null,
             a: angles,
             // ↓ M-1: A-3診断を本体データから直接検証できるようにするための追加フィールド。
             //   既存の t/l/w/a の意味・値は一切変更していない（後方互換）。
@@ -2028,7 +2037,8 @@
             for (let i = start; i < pos; i++) {
                 const frame = state.history[i];
                 const angle = frame.a ? frame.a[jointId] : null; // ★ Bug-O fix: .a が undefined の場合ガード
-                if (angle == null) continue;
+                // ★ Batch1: 欠損区間を線でつながない（微分グラフと同じく切断する）
+                if (angle == null) { started = false; continue; }
 
                 const x = ((i - start) / (len - 1)) * W;
                 const y = H - (angle / 180) * (H * 0.8) - (H * 0.1);
@@ -2352,7 +2362,7 @@
                     lastVideoTime = currentTime;
                     try {
                         const result = detector.detectForVideo(video, performance.now());
-                        if (result?.landmarks?.length > 0) onPoseResults(result);
+                        onPoseResults(result ?? {}); // ★ Batch1: 検出ゼロも試行として数える（completeness）
                     } catch (e) {
                         console.warn('detectForVideo skip:', e.message);
                     }
@@ -2385,7 +2395,7 @@
             if (detector && video.readyState >= 2) {
                 try {
                     const result = detector.detectForVideo(video, performance.now());
-                    if (result?.landmarks?.length > 0) onPoseResults(result);
+                    onPoseResults(result ?? {}); // ★ Batch1: 検出ゼロも試行として数える（completeness）
                 } catch (e) { console.warn("warm-up detect skip:", e.message); }
             }
 
@@ -2412,6 +2422,13 @@
 
         const clamped = Math.max(0, Math.min(dur, Number.isFinite(t) ? t : 0));
 
+        // ★ Batch1: 時間の不連続に対するリセットは、detector不在・シーク中などの
+        //   早期returnより前に行う。さもないと detector ロード直後の初回検出が
+        //   シーク前の位置と比較されて誤棄却されうる（EMAも同様に古い平滑化が残る）
+        state.isEmaResetTriggered = true;
+        state.lastReliableLandmarks = null; // 速度ゲートの比較元（着地直後の誤棄却防止）
+        state.worldOrigin = null;
+
         if (!detector) {
             try { video.currentTime = clamped; } catch (_) {}
             updateHandleOnly();
@@ -2426,8 +2443,7 @@
 
         const token = ++_seekToken;
         state.isSeekingFrame = true;
-        state.isEmaResetTriggered = true;
-        state.worldOrigin = null;
+        // EMA/速度ゲート/原点のリセットは冒頭で実施済み（Batch1）
 
         let settled = false;
         const settle = () => {
@@ -2451,8 +2467,9 @@
                 if (token === _seekToken &&
                     video.readyState >= 2 && !state.isModelChanging && detector) {
                     const result = detector.detectForVideo(video, performance.now());
-                    if (result?.landmarks?.length > 0) onPoseResults(result);
-                    else updateUI();
+                    // ★ Batch1: 検出ゼロも試行として数える（completenessの分母に入れる）
+                    onPoseResults(result ?? {});
+                    if (!result?.landmarks?.length) updateUI();
                 } else if (token === _seekToken) {
                     updateHandleOnly();
                 }
@@ -2577,6 +2594,11 @@
                 video.currentTime < state.repeatA) {
                 // ★ ジャンプ開始：history記録のみブロック（描画は継続）
                 state.abJumping = true;
+                // ★ Batch1: B→Aジャンプは時間の不連続。速度ゲート比較元はジャンプ開始で
+                //   リセットし（ジャンプ中は lastReliableLandmarks が更新されないため
+                //   着地後も null のまま）、EMAリセットは着地時（releaseJump）に行う。
+                //   ジャンプ開始でEMAを再初期化すると、遷移中フレームで初期化されてしまう
+                state.lastReliableLandmarks = null;
                 state.seekGeneration++;
                 video.currentTime = state.repeatA;
 
@@ -2584,7 +2606,13 @@
                 // （currentTime === repeatA の場合など seeked が発火しないケースの保険）
                 const gen = state.seekGeneration;
                 const releaseJump = () => {
-                    if (state.seekGeneration === gen) state.abJumping = false;
+                    if (state.seekGeneration === gen) {
+                        state.abJumping = false;
+                        // ★ Batch1: 着地したA位置からEMAを再初期化する
+                        //   （STATE.md「EMAリセットが必要なタイミング」のABジャンプに相当）
+                        state.isEmaResetTriggered = true;
+                        state.lastReliableLandmarks = null;
+                    }
                 };
                 video.addEventListener('seeked', releaseJump, { once: true });
                 setTimeout(releaseJump, 200);
@@ -2783,7 +2811,7 @@
 
     // dynamic settings listeners
     document.getElementById('ema-slider').addEventListener('input', (e) => {
-        state.emaAlpha = parseFloat(e.target.value);
+        state.emaAlpha = clampEmaAlpha(parseFloat(e.target.value)); // ★ Batch1: 0での凍結を防ぐ
         document.getElementById('ema-val-label').innerText = state.emaAlpha.toFixed(2);
     });
     document.getElementById('trail-slider').addEventListener('input', (e) => {
@@ -2806,6 +2834,7 @@
         state.relativeOriginMode = e.target.checked;
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
+        state.lastReliableLandmarks = null; // ★ Batch1: EMA再初期化直後の速度ゲート誤棄却防止
         state.smoothedWorldLandmarks = null;
 
         // ★ v14.1 fix: controls.target をモードに合わせて即時補正
@@ -2978,9 +3007,7 @@
             if (detector && video.readyState >= 2) {
                 try {
                     const warm = detector.detectForVideo(video, performance.now());
-                    if (warm?.landmarks?.length > 0) {
-                        onPoseResults(warm);
-                    }
+                    onPoseResults(warm ?? {}); // ★ Batch1: 検出ゼロも試行として数える
                 } catch (err) {
                     console.warn("warm-up detect skip:", err.message);
                 }
@@ -2995,7 +3022,7 @@
                 if (!state.isPlaying && detector && video.readyState >= 2) {
                     try {
                         const result = detector.detectForVideo(video, performance.now());
-                        if (result?.landmarks?.length > 0) onPoseResults(result);
+                        onPoseResults(result ?? {}); // ★ Batch1: 検出ゼロも試行として数える（completeness）
                     } catch (err) {
                         console.warn("initial detect skip:", err.message);
                     }
@@ -3068,7 +3095,7 @@
                             // ★ 停止中なら1フレーム解析して画面を更新
                             try {
                                 const result = detector.detectForVideo(video, performance.now());
-                                if (result?.landmarks?.length > 0) onPoseResults(result);
+                                onPoseResults(result ?? {}); // ★ Batch1: 検出ゼロも試行として数える（completeness）
                             } catch (err) {
                                 console.warn("post-model detect skip:", err.message);
                             }
@@ -3398,7 +3425,12 @@
             `<tbody>${rowsHtml}</tbody>`;
 
         const status = document.getElementById('rom-status');
-        if (status) status.textContent = `${frames.length} フレームを集計`;
+        if (status) {
+            // ★ Batch1: 集計の前提として検出率を併記する（import直後は試行0件で非表示）
+            const rate = poseDetectionRate(state.poseTotalCount, state.poseDropCount);
+            status.textContent = `${frames.length} フレームを集計` +
+                (rate !== null ? ` / 検出率 ${(rate * 100).toFixed(1)}%（試行 ${state.poseTotalCount} 件）` : '');
+        }
     }
 
     function exportRomCSV() {
@@ -4016,6 +4048,7 @@ self.onmessage = async function(e) {
         if (_rec2dRunning) return;                      // 二重起動防止
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
+        state.lastReliableLandmarks = null; // ★ Batch1: EMA再初期化直後の速度ゲート誤棄却防止
 
         const W = state.baseWidth  || 1280;
         const H = state.baseHeight || 720;
@@ -4176,6 +4209,7 @@ self.onmessage = async function(e) {
 
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
+        state.lastReliableLandmarks = null; // ★ Batch1: EMA再初期化直後の速度ゲート誤棄却防止
 
         const oldBg = scene.background;
         scene.background = new THREE.Color(0x000000);

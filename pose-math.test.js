@@ -10,7 +10,7 @@
 ============================================================ */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { calcAngle3D, _diffSeries, _MAX_DT_GAP } = require('./pose-math.js');
+const { calcAngle3D, _diffSeries, _MAX_DT_GAP, clampEmaAlpha, hasFreshWorld, poseDetectionRate } = require('./pose-math.js');
 
 // isReliablePoint は state.visibilityThreshold をグローバル参照するため、
 // テスト実行時は最小限の state をグローバルに用意する。
@@ -120,4 +120,51 @@ test('_diffSeries: dtが0以下(逆行)ならnull', () => {
 
 test('_diffSeries: 空配列', () => {
     assert.deepEqual(_diffSeries([], []), []);
+});
+
+/* --- Batch 1: EMA凍結防止・world新鮮さ・検出率 --- */
+
+test('clampEmaAlpha: 0は下限0.05に丸められる（凍結防止）', () => {
+    assert.equal(clampEmaAlpha(0), 0.05);
+    assert.equal(clampEmaAlpha(-1), 0.05);
+});
+
+test('clampEmaAlpha: 範囲内はそのまま、上限は0.95', () => {
+    assert.equal(clampEmaAlpha(0.5), 0.5);
+    assert.equal(clampEmaAlpha(0.05), 0.05);
+    assert.equal(clampEmaAlpha(1), 0.95);
+});
+
+test('clampEmaAlpha: 不正値は既定値0.5', () => {
+    assert.equal(clampEmaAlpha(NaN), 0.5);
+    assert.equal(clampEmaAlpha(undefined), 0.5);
+    assert.equal(clampEmaAlpha('abc'), 0.5);
+});
+
+test('hasFreshWorld: 有限な座標を持つ点があればtrue', () => {
+    assert.equal(hasFreshWorld([{ x: 0, y: 0, z: 0 }]), true);
+    assert.equal(hasFreshWorld([null, { x: 0.1, y: 0, z: 0 }]), true);
+});
+
+test('hasFreshWorld: null・空・全点null・非有限はfalse', () => {
+    assert.equal(hasFreshWorld(null), false);
+    assert.equal(hasFreshWorld([]), false);
+    assert.equal(hasFreshWorld([null, null]), false);
+    assert.equal(hasFreshWorld([{ x: NaN, y: 0, z: 0 }]), false);
+    assert.equal(hasFreshWorld('not-array'), false);
+});
+
+test('poseDetectionRate: 試行0件はnull（表示しない）', () => {
+    assert.equal(poseDetectionRate(0, 0), null);
+    assert.equal(poseDetectionRate(undefined, 0), null);
+});
+
+test('poseDetectionRate: 検出率を返す', () => {
+    assert.equal(poseDetectionRate(100, 0), 1);
+    assert.ok(Math.abs(poseDetectionRate(100, 10) - 0.9) < 1e-12);
+    assert.equal(poseDetectionRate(50, 50), 0);
+});
+
+test('poseDetectionRate: dropがtotalを超えても0未満にならない', () => {
+    assert.equal(poseDetectionRate(10, 20), 0);
 });

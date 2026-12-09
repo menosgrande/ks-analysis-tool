@@ -70,6 +70,44 @@ function isReliablePoint(p, prev) {
     return true;
 }
 
+/* --- EMA係数の安全範囲 ---
+   EMAは dst = src*a + dst*(1-a) で更新するため、a=0 では初回フレームから
+   一切更新されず骨格が凍結する。aが大きいほど生データ寄り（応答が速く
+   ブレも拾う）、小さいほど平滑化が強い（ブレは少ないが遅れる）。
+   スライダー下限と合わせて、ここで [0.05, 0.95] に丸めて凍結と
+   「平滑化なし」の両端を防ぐ。不正値は既定値 0.5 に倒す。 */
+const _EMA_ALPHA_MIN = 0.05;
+const _EMA_ALPHA_MAX = 0.95;
+
+function clampEmaAlpha(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0.5;
+    return Math.min(_EMA_ALPHA_MAX, Math.max(_EMA_ALPHA_MIN, n));
+}
+
+/* --- world座標の新鮮さ判定 ---
+   world欠落フレームで前回のworld（lastWorldLocal）から角度を再計算して
+   記録すると、角度の平坦区間＋復帰時の段差が混入する。記録に使ってよい
+   のは「このフレームで得たworld」だけであり、その判定をここに置く。
+   3D表示のフォールバックとは分離する（表示は従来通り前回worldでよい）。 */
+function hasFreshWorld(world) {
+    if (!Array.isArray(world) || world.length === 0) return false;
+    return world.some(p => p &&
+        Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+}
+
+/* --- completeness: 検出率 ---
+   poseTotalCount（検出試行数）と poseDropCount（landmarksが得られなかった
+   回数）から検出率を返す。試行0件（import直後等）は null（表示しない）。
+   visibilityが高い＝安定ではない（A-3）ため、これは「検出できた割合」
+   であって解析値の信頼度そのものではない。 */
+function poseDetectionRate(total, drop) {
+    const t = Number(total), d = Number(drop);
+    if (!Number.isFinite(t) || t <= 0) return null;
+    const rate = 1 - (Number.isFinite(d) ? d : 0) / t;
+    return Math.min(1, Math.max(0, rate));
+}
+
 /* --- 角速度・角加速度: 隣接フレーム差分による有限差分近似 ---
    AB ジャンプ・シーク直後などで時刻が不連続に飛ぶ場合、
    dt が異常値になるためその区間は null にして線を切る。 */
@@ -91,5 +129,6 @@ function _diffSeries(values, times) {
 // Node.js (テスト実行用)・ブラウザ(classic script)の両方で動くようにする。
 // ブラウザでは module が未定義なので何もしない。
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP };
+    module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
+        clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate };
 }
