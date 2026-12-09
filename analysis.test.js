@@ -176,3 +176,13 @@ test('applyPostProcessing: noneでは元の配列を返し、standardではaだ�
     assert.equal(out[0].a0.elbow_l, 50);
     assert.equal(frames[0].a.elbow_l, 50);
 });
+
+test('合成検証: ノイズなしでGT一致、標準パイプラインが生値より正確', () => {
+    const { buildFrame, groundTruthSeries, angleFromWorld, runScenario } = require('./tools/validate-synthetic.js');
+    const gt = groundTruthSeries(5, 30);
+    assert.ok(Math.abs(angleFromWorld(buildFrame(gt[3]), 'elbow_l') - gt[3].elbow_l) < 1e-6);
+    assert.ok(Math.abs(angleFromWorld(buildFrame(gt[3]), 'seg_trunk') - gt[3].seg_trunk) < 1e-6);
+    const { results } = runScenario({ sigma: 0.01, spikeRate: 0.02, dropoutRate: 0.02, seed: 7 });
+    assert.ok(results.std_bw5.elbow_l < results.raw.elbow_l);
+    assert.ok(results.std_bw5.knee_l < results.raw.knee_l);
+});

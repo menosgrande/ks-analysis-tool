@@ -182,14 +182,18 @@ function derivativeToGraphY(v, scale, H) {
 /* --- 後処理パイプライン（標準手法の組み込み） ---
    mode: 'none'（現行）| 'standard'（補間→Hampel→ゼロ位相Butterworth）
          | 'oneeuro'（One Euro Filter）
-   パラメータは初期値。実データ評価（B-1）で再調整する前提で、
-   生値は history の a0 に保持されるためいつでも戻せる。 */
+   パラメータは合成グラウンドトゥルース検証（tools/validate-synthetic.js）で
+   調整した値。実データ評価（B-1）で再調整する前提で、生値は history の a0 に
+   保持されるためいつでも戻せる。
+   検証結果（2026-12-09）: 標準パイプラインが全シナリオで最良。カットオフは
+   4Hzが通常動作で最良だが高速動作で5Hzが上回るため5Hzを採用。One Euroは
+   因果フィルタのため高速動作で遅れが大きく、解析用途では標準を推奨する。 */
 const _POSTPROCESS_PARAMS = {
     maxGapSec: 0.2,        // これ以下の欠損だけ線形補間（約6フレーム@30fps）
     hampelHalfWindow: 3,
     hampelSigma: 3,
-    butterworthCutoffHz: 6, // Pose2Sim既定の filter_cutoff=6 に合わせた初期値
-    oneEuro: { minCutoff: 1.0, beta: 0.01, dCutoff: 1.0 },
+    butterworthCutoffHz: 5,
+    oneEuro: { minCutoff: 1.0, beta: 0.05, dCutoff: 1.0 },
 };
 
 const _pmRef = (typeof interpolateGaps !== 'undefined')
