@@ -16,6 +16,7 @@
         visibilityThreshold: 0.75, 
         showDots: true,
         videoDuration: 0,
+        sessionDuration: 0, // ★ Batch3: importしたセッションの動画長（動画未読込時の表示用）
         smoothedLandmarks: null,
         hoverJoint: null,
         repeatA: null,
@@ -2658,7 +2659,8 @@
     6. ハンドル & A/B マーカー更新
     ------------------------------------------------------------ */
     function updateHandleOnly() {
-        const duration = video.duration;
+        // ★ Batch3: 動画未読込でも import したセッションの長さでマーカーを置けるようにする
+        const duration = video.duration || state.sessionDuration || 0;
         if (!duration) return;
 
         // ハンドル
@@ -3310,8 +3312,9 @@
         const hasAB = state.repeatA !== null && state.repeatB !== null;
         const lines = [];
 
-        // ヘッダー行: A/B区間マーカー列を末尾に追加
-        lines.push("Time(s)," + allJoints.map(j => j.name).join(",") + ",AB_Marker");
+        // ヘッダー行: A/B区間マーカー列＋関節ごとのreliable列を末尾に追加（★ Batch3）
+        lines.push("Time(s)," + allJoints.map(j => j.name).join(",") + ",AB_Marker," +
+            allJoints.map(j => j.name + "_reliable").join(","));
 
         state.history.forEach(frame => {
             const t = frame.t ?? frame.time ?? 0;
@@ -3330,11 +3333,21 @@
                 else if (t > state.repeatA && t < state.repeatB) marker = "loop";
             }
             row.push(marker);
+            // ★ Batch3: 関節reliable = 点単位rが全点true かつ worldが存在する。
+            //   rが無い旧データは空欄（推測で埋めない）
+            const hasWorld = Array.isArray(frame.w) && frame.w.length > 0;
+            allJoints.forEach(j => {
+                if (!Array.isArray(frame.r)) { row.push(""); return; }
+                const rel = hasWorld && j.pts.every(i => frame.r[i] === true);
+                row.push(rel ? "1" : "0");
+            });
             lines.push(row.join(","));
         });
 
         const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: 'text/csv;charset=utf-8;' });
-        _download(blob, `analysis_${state.currentFileName || 'data'}.csv`);
+        // ★ Batch3: 動画名の拡張子を除去（analysis_xxx.mp4.csv になるのを防ぐ）
+        const baseName = (state.currentFileName || 'data').replace(/\.[^.]+$/, '');
+        _download(blob, `analysis_${baseName}.csv`);
     }
 
     /* ============================================================
@@ -3668,10 +3681,8 @@
 self.onmessage = async function(e) {
     const { meta, chunks } = e.data;
     const parts = [];
-    parts.push('{"appName":' + JSON.stringify(meta.appName) +
-               ',"version":' + JSON.stringify(meta.version) +
-               ',"videoFile":' + JSON.stringify(meta.videoFile) +
-               ',"history":[');
+    // ★ Batch3: meta v2 全体をそのまま書き出す（末尾の } を history へ差し替え）
+    parts.push(JSON.stringify(meta).slice(0, -1) + ',"history":[');
     let first = true;
     for (const chunk of chunks) {
         const str = JSON.stringify(chunk);
@@ -3706,6 +3717,27 @@ self.onmessage = async function(e) {
         }
 
         const CHUNK = 2000;
+        // ★ Batch3: セッションmeta v2（設定・A/B・区間・キャリブレーション・検出統計・動画長）
+        const meta = buildSessionMeta({
+            videoFile: state.currentFileName || 'unknown',
+            duration: video.duration || state.sessionDuration || (hist => hist.length ? hist[hist.length - 1].t : null)(state.history),
+            exportedAt: new Date().toISOString(),
+            emaAlpha: state.emaAlpha,
+            visibilityThreshold: state.visibilityThreshold,
+            trailLength: state.trailLength,
+            showDots: state.showDots,
+            relativeOriginMode: state.relativeOriginMode,
+            graphMode: state.graphMode,
+            graphJoints: state.graphJoints,
+            visibleJoints: [...state.visibleJoints],
+            modelComplexity: document.getElementById('model-complexity-select')?.value || null,
+            repeatA: state.repeatA,
+            repeatB: state.repeatB,
+            segments: state.segments,
+            calibration: state.calibration,
+            poseTotalCount: state.poseTotalCount,
+            poseDropCount: state.poseDropCount,
+        });
         const hist  = state.history.slice(); // ★ スナップショット（書き出し中の変更を隔離）
         const chunks = [];
         for (let i = 0; i < hist.length; i += CHUNK) chunks.push(hist.slice(i, i + CHUNK));
@@ -3749,8 +3781,7 @@ self.onmessage = async function(e) {
                 console.error('Export worker error:', err);
                 // ★ フォールバック: メインスレッドで直接シリアライズ
                 try {
-                    const data = { appName: "KANSETSU-SCOPE", version: "v14.1",
-                                   videoFile: state.currentFileName || "unknown", history: hist };
+                    const data = { ...meta, history: hist };
                     _download(new Blob([JSON.stringify(data)], { type: 'application/json' }),
                               `analysis_${Date.now()}.json`);
                     cleanup();
@@ -3761,11 +3792,7 @@ self.onmessage = async function(e) {
                 }
             };
 
-            worker.postMessage({
-                meta: { appName: "KANSETSU-SCOPE", version: "v14.1",
-                        videoFile: state.currentFileName || "unknown" },
-                chunks
-            });
+            worker.postMessage({ meta, chunks });
         });
     }
 
@@ -3774,110 +3801,70 @@ self.onmessage = async function(e) {
     ・不正/巨大/型不整合なデータを state へ部分的に投入しないよう、
       「検証 → 正規化 → 一括代入」の順で行う（途中で失敗したら state 変更なし）
     ============================================================ */
-    const _IMPORT_MAX_FRAMES = 50000; // 安全弁。maxHistory(18000)より余裕を持たせた絶対上限
+    /* 検証・正規化の実体は session.js（M-1第4切り出し）:
+       validateImportedData / normalizeImportedData / normalizeSessionMeta */
 
-    function _isFiniteNum(v) {
-        return typeof v === 'number' && Number.isFinite(v);
-    }
-
-    // landmarks/world 配列の検証: 各要素は null か {x,y,(z,)visibility}
-    function _validateLandmarkArray(arr, requireZ) {
-        if (!Array.isArray(arr)) return false;
-        for (const p of arr) {
-            if (p === null || p === undefined) continue;
-            if (typeof p !== 'object') return false;
-            if (!_isFiniteNum(p.x) || !_isFiniteNum(p.y)) return false;
-            if (requireZ && !_isFiniteNum(p.z)) return false;
-            if (p.visibility !== undefined && !_isFiniteNum(p.visibility)) return false;
-        }
-        return true;
-    }
-
-    function _validateAngles(angles) {
-        if (angles === null || typeof angles !== 'object' || Array.isArray(angles)) return false;
-        for (const key in angles) {
-            const v = angles[key];
-            if (v !== null && v !== undefined && !_isFiniteNum(v)) return false;
-        }
-        return true;
-    }
-
-    // データ全体を検証し { ok, errors } を返す。state には一切触れない（副作用なし）
-    function validateImportedData(data) {
-        const errors = [];
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            errors.push('JSONのルートがオブジェクトではありません');
-            return { ok: false, errors };
-        }
-        if (!Array.isArray(data.history)) {
-            errors.push('history が配列ではありません');
-            return { ok: false, errors };
-        }
-        if (data.history.length === 0) {
-            errors.push('history が空です');
-            return { ok: false, errors };
-        }
-        if (data.history.length > _IMPORT_MAX_FRAMES) {
-            errors.push(`フレーム数が多すぎます（${data.history.length}件 / 上限${_IMPORT_MAX_FRAMES}件）`);
-            return { ok: false, errors };
-        }
-
-        // 全フレームを検証（最初の異常で打ち切り、詳細をエラーに含める）
-        for (let i = 0; i < data.history.length; i++) {
-            const h = data.history[i];
-            if (h === null || typeof h !== 'object') {
-                errors.push(`フレーム${i}: オブジェクトではありません`);
-                break;
-            }
-            const t = h.t ?? h.time;
-            if (!_isFiniteNum(t) || t < 0) {
-                errors.push(`フレーム${i}: t（時刻）が不正な数値です`);
-                break;
-            }
-            const l = h.l ?? h.landmarks ?? [];
-            const w = h.w ?? h.world ?? [];
-            const a = h.a ?? h.angles ?? {};
-            if (!_validateLandmarkArray(l, false)) {
-                errors.push(`フレーム${i}: l(landmarks) の座標が不正です`);
-                break;
-            }
-            if (!_validateLandmarkArray(w, true)) {
-                errors.push(`フレーム${i}: w(world) の座標が不正です`);
-                break;
-            }
-            if (!_validateAngles(a)) {
-                errors.push(`フレーム${i}: a(angles) の値が不正です`);
-                break;
+    /* ★ Batch3: import したセッションmetaを state と設定UIへ反映する。
+       モデル選択は select の表示のみ復元し、自動適用はしない
+       （モデル適用は履歴リセットを伴うため。適用ボタンで明示的に反映する）。 */
+    function _applyImportedSessionMeta(meta) {
+        const st = meta.settings;
+        if (st) {
+            if (st.emaAlpha !== null) state.emaAlpha = clampEmaAlpha(st.emaAlpha);
+            if (st.visibilityThreshold !== null) state.visibilityThreshold = st.visibilityThreshold;
+            if (st.trailLength !== null) state.trailLength = st.trailLength;
+            if (st.showDots !== null) state.showDots = st.showDots;
+            if (st.relativeOriginMode !== null) state.relativeOriginMode = st.relativeOriginMode;
+            if (st.graphJoints !== null) state.graphJoints = st.graphJoints;
+            if (st.visibleJoints !== null) state.visibleJoints = new Set(st.visibleJoints);
+            if (st.graphMode !== null) state.graphMode = st.graphMode;
+            if (st.modelComplexity) {
+                const sel = document.getElementById('model-complexity-select');
+                if (sel && [...sel.options].some(o => o.value === st.modelComplexity)) {
+                    sel.value = st.modelComplexity;
+                }
             }
         }
+        if (meta.ab) { state.repeatA = meta.ab.a; state.repeatB = meta.ab.b; }
+        state.segments = meta.segments;
+        state.calibration = meta.calibration;
+        if (meta.poseStats) {
+            state.poseTotalCount = meta.poseStats.total;
+            state.poseDropCount = meta.poseStats.drop;
+        }
+        if (meta.videoFile) state.currentFileName = meta.videoFile;
+        state.sessionDuration = meta.duration ||
+            (state.history.length ? state.history[state.history.length - 1].t : 0);
 
-        return { ok: errors.length === 0, errors };
-    }
-
-    // 検証済みデータを正規化。t 昇順にソートして返す（history のソート不変条件を維持）
-    function normalizeImportedData(data) {
-        const frames = data.history.map(h => {
-            const frame = {
-                t: h.t ?? h.time ?? 0,
-                l: h.l ?? h.landmarks ?? [],
-                w: h.w ?? h.world ?? [],
-                a: h.a ?? h.angles ?? {}
-            };
-            // ★ M-1: r(点単位reliability) / a0(生角度) は新フィールドのため、
-            //   古い形式のエクスポートJSONには存在しない。存在する場合のみ引き継ぐ
-            //   （存在チェックせず frame.r = h.r とすると undefined 代入になり
-            //   キー自体は作られてしまうため、in 演算子で明示的に分岐する）。
-            if ('r' in h) frame.r = h.r;
-            if ('a0' in h) frame.a0 = h.a0;
-            return frame;
+        // 設定UIへ反映
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        const setText = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
+        const setChecked = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
+        setVal('ema-slider', state.emaAlpha);
+        setText('ema-val-label', state.emaAlpha.toFixed(2));
+        setVal('vis-slider', state.visibilityThreshold);
+        setText('vis-val-label', state.visibilityThreshold.toFixed(2));
+        setVal('trail-slider', state.trailLength);
+        setText('trail-val-label', state.trailLength + 'f');
+        setChecked('check-show-dots', state.showDots);
+        setChecked('check-relative-origin', state.relativeOriginMode);
+        document.querySelectorAll('.graph-mode-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.mode === state.graphMode);
         });
-        frames.sort((a, b) => a.t - b.t);
-        return frames;
+        renderSegChips();
+        _updateCalibBadge();
+        _updateFeatureAvailability();
     }
 
     function importJSON(event) {
         const file = event.target.files[0];
         if (!file) return;
+        // ★ Batch3: JSON.parse 前にサイズで弾く（巨大ファイルのメモリ圧迫防止）
+        if (file.size > _IMPORT_MAX_BYTES) {
+            alert(`読み込みエラー: ファイルが大きすぎます（${(file.size / 1024 / 1024).toFixed(1)}MB / 上限${_IMPORT_MAX_BYTES / 1024 / 1024}MB）。`);
+            event.target.value = '';
+            return;
+        }
         const reader = new FileReader();
         reader.onload = (e) => {
             try {
@@ -3891,6 +3878,7 @@ self.onmessage = async function(e) {
                 }
 
                 const frames = normalizeImportedData(data);
+                const meta = normalizeSessionMeta(data, allJoints.map(j => j.id));
 
                 // ★ 検証・正規化が完了してから一括代入
                 state.history = frames;
@@ -3899,12 +3887,17 @@ self.onmessage = async function(e) {
                 state.smoothedWorldLandmarks = null;
                 state.lastValidFrame = null;
                 state.lastReliableLandmarks = null;
-                state.poseDropCount = 0; state.poseTotalCount = 0; // ★ M-1: インポートしたhistoryにはlive統計が対応しないためリセット
+                // ★ Batch3: 検出統計はmetaがあれば復元、無ければ（旧形式）リセット
+                if (!meta.poseStats) { state.poseDropCount = 0; state.poseTotalCount = 0; }
                 state.isEmaResetTriggered = true;
+                // ★ Batch3: 設定・A/B・区間・キャリブレーション・動画長を復元
+                _applyImportedSessionMeta(meta);
                 // ★ 修正: インポート後にメモリバッジも更新
                 _updateMemoryBadge(state.history.length / state.maxHistory);
-                alert(`${state.history.length}フレーム分のデータを読み込みました。`);
-                updateUI(); refreshJointUI();
+                const modelNote = meta.settings?.modelComplexity
+                    ? '\n※モデル選択は表示のみ復元しました（適用ボタンで反映されます）' : '';
+                alert(`${state.history.length}フレーム分のデータを読み込みました。${modelNote}`);
+                updateUI(); refreshJointUI(); drawGraph();
             } catch (err) {
                 alert("読み込みエラー: ファイル形式が正しくありません。");
                 console.error(err);
