@@ -2105,7 +2105,9 @@
 
         const mode = state.graphMode || 'angle';
         const view = _graphViewFrames(start, pos);
-        if (mode === 'angle') {
+        if (mode === 'angleangle') {
+            _drawAngleAngleGraph(ctx, W, H, view.frames, view.localStart, view.localPos);
+        } else if (mode === 'angle') {
             _drawAngleGraph(ctx, W, H, view.frames, view.localStart, view.localPos, t0, WINDOW_SEC);
         } else {
             _drawDerivativeGraph(ctx, W, H, view.frames, view.localStart, view.localPos, t0, WINDOW_SEC, mode);
@@ -2133,6 +2135,72 @@
         const slice = state.history.slice(lead, pos);
         const processed = applyPostProcessing(slice, state.graphJoints, state.postProcessMode);
         return { frames: processed, localStart: start - lead, localPos: processed.length };
+    }
+
+    /* --- 角度-角度ダイアグラム（2関節の協調パターン。Kinoveaの定番表示） ---
+       横軸=選択1つ目の関節角度、縦軸=2つ目の関節角度（各0〜180°）。
+       直近5秒の軌跡を描き、現在点を強調する。 */
+    function _angleAnglePoint(a1, a2, W, H) {
+        const padL = 26, padB = 14, padT = 6, padR = 6;
+        return {
+            x: padL + (a1 / 180) * (W - padL - padR),
+            y: padT + (1 - a2 / 180) * (H - padT - padB),
+        };
+    }
+
+    function _drawAngleAngleGraph(ctx, W, H, frames, start, pos) {
+        ctx.save();
+        ctx.font = "9px monospace";
+        if (state.graphJoints.length < 2) {
+            ctx.fillStyle = "rgba(255,255,255,0.5)";
+            ctx.fillText("グラフ関節を2つ選ぶと協調パターンを表示します", 10, H / 2);
+            ctx.restore();
+            return;
+        }
+        const [id1, id2] = state.graphJoints;
+        const nameOf = id => (allJoints.find(j => j.id === id) || {}).name || id;
+        // 軸とガイド
+        ctx.strokeStyle = "rgba(255,255,255,0.15)";
+        ctx.setLineDash([4, 4]);
+        [45, 90, 135].forEach(v => {
+            const px = _angleAnglePoint(v, 0, W, H).x;
+            const py = _angleAnglePoint(0, v, W, H).y;
+            ctx.beginPath(); ctx.moveTo(px, 6); ctx.lineTo(px, H - 14); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(26, py); ctx.lineTo(W - 6, py); ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(255,255,255,0.45)";
+        ctx.fillText(nameOf(id1) + " →", W - ctx.measureText(nameOf(id1) + " →").width - 8, H - 3);
+        ctx.save();
+        ctx.translate(9, H / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText(nameOf(id2) + " →", -ctx.measureText(nameOf(id2) + " →").width / 2, 0);
+        ctx.restore();
+        // 軌跡
+        ctx.strokeStyle = GRAPH_COLORS[0];
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        let started = false;
+        let lastPt = null;
+        for (let i = start; i < pos; i++) {
+            const f = frames[i];
+            const a1 = f.a ? f.a[id1] : null;
+            const a2 = f.a ? f.a[id2] : null;
+            if (a1 == null || a2 == null) { started = false; continue; }
+            const pt = _angleAnglePoint(a1, a2, W, H);
+            if (!started) { ctx.moveTo(pt.x, pt.y); started = true; }
+            else ctx.lineTo(pt.x, pt.y);
+            lastPt = pt;
+        }
+        ctx.stroke();
+        if (lastPt) {
+            ctx.fillStyle = GRAPH_COLORS[1];
+            ctx.beginPath();
+            ctx.arc(lastPt.x, lastPt.y, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
     }
 
     /* --- 角度グラフ（従来通り、0〜180° 固定スケール） --- */
@@ -2266,6 +2334,23 @@
         // タップ位置に最も近い系列を選ぶ（描画と同じ後処理済み系列で判定）
         const mode = state.graphMode || 'angle';
         const view = _graphViewFrames(start, pos);
+        if (mode === 'angleangle') {
+            if (state.graphJoints.length >= 2) {
+                const [id1, id2] = state.graphJoints;
+                let bestT = null, bestD = Infinity;
+                for (let i = view.localStart; i < view.localPos; i++) {
+                    const f = view.frames[i];
+                    const a1 = f.a ? f.a[id1] : null;
+                    const a2 = f.a ? f.a[id2] : null;
+                    if (a1 == null || a2 == null) continue;
+                    const pt = _angleAnglePoint(a1, a2, W, H);
+                    const d = (pt.x - x) ** 2 + (pt.y - y) ** 2;
+                    if (d < bestD) { bestD = d; bestT = f.t; }
+                }
+                if (bestT !== null) seekAndDetect(bestT);
+            }
+            return;
+        }
         const candidates = [];
         if (mode === 'angle') {
             state.graphJoints.forEach(jointId => {
@@ -3481,6 +3566,17 @@
     /* ============================================================
        17. CSV / JSON Export & Import
     ============================================================ */
+    function exportTRC() {
+        const validCount = state.history.filter(f => Array.isArray(f.w) && f.w.length === 33).length;
+        if (validCount === 0) {
+            alert("TRCに書き出せる3D座標データがありません。動画解析を行ってください。");
+            return;
+        }
+        const baseName = (state.currentFileName || 'data').replace(/\.[^.]+$/, '');
+        const trc = buildTrc(state.history, `analysis_${baseName}.trc`);
+        _download(new Blob([trc], { type: 'text/plain;charset=utf-8;' }), `analysis_${baseName}.trc`);
+    }
+
     function exportCSV() {
         if (state.history.length === 0) {
             alert("出力するデータがありません。解析を行ってください。");
