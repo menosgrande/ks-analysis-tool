@@ -1988,16 +1988,20 @@
 
         // ★ バイナリサーチで現在位置を取得
         const pos = _histBinarySearch(state.history, video.currentTime);
-        const graphLength = 100;
-        const start = Math.max(0, pos - graphLength);
+        // ★ Batch2: 窓はフレーム数ではなく時刻（直近5秒）で切る。
+        //   フレーム番号基準だと欠損・VFRで時間軸が歪むため
+        const WINDOW_SEC = 5;
+        const endTime = video.currentTime || 0;
+        const start = _timeWindowStart(state.history, pos, endTime, WINDOW_SEC);
         const len = pos - start;
         if (len < 2) return;
+        const t0 = endTime - WINDOW_SEC;
 
         const mode = state.graphMode || 'angle';
         if (mode === 'angle') {
-            _drawAngleGraph(ctx, W, H, start, pos, len);
+            _drawAngleGraph(ctx, W, H, start, pos, t0, WINDOW_SEC);
         } else {
-            _drawDerivativeGraph(ctx, W, H, start, pos, len, mode);
+            _drawDerivativeGraph(ctx, W, H, start, pos, t0, WINDOW_SEC, mode);
         }
         _updateGraphLegend();
 
@@ -2013,7 +2017,7 @@
     }
 
     /* --- 角度グラフ（従来通り、0〜180° 固定スケール） --- */
-    function _drawAngleGraph(ctx, W, H, start, pos, len) {
+    function _drawAngleGraph(ctx, W, H, start, pos, t0, windowSec) {
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.lineWidth = 1;
@@ -2034,13 +2038,17 @@
             ctx.beginPath();
 
             let started = false;
+            let prevT = null;
             for (let i = start; i < pos; i++) {
                 const frame = state.history[i];
                 const angle = frame.a ? frame.a[jointId] : null; // ★ Bug-O fix: .a が undefined の場合ガード
                 // ★ Batch1: 欠損区間を線でつながない（微分グラフと同じく切断する）
-                if (angle == null) { started = false; continue; }
+                if (angle == null) { started = false; prevT = null; continue; }
+                // ★ Batch2: 時刻ギャップ（シークで飛んだ区間等）でも線を切る
+                if (started && prevT !== null && frame.t - prevT > _MAX_DT_GAP) started = false;
+                prevT = frame.t;
 
-                const x = ((i - start) / (len - 1)) * W;
+                const x = ((frame.t - t0) / windowSec) * W;
                 const y = H - (angle / 180) * (H * 0.8) - (H * 0.1);
 
                 if (!started) { ctx.moveTo(x, y); started = true; }
@@ -2052,12 +2060,12 @@
 
     /* _diffSeries / _MAX_DT_GAP は pose-math.js へ移動 (M-1) */
 
-    function _drawDerivativeGraph(ctx, W, H, start, pos, len, mode) {
+    function _drawDerivativeGraph(ctx, W, H, start, pos, t0, windowSec, mode) {
         const times = [];
         for (let i = start; i < pos; i++) times.push(state.history[i].t);
 
-        let globalMax = 0;
         const finalSeries = {}; // jointId -> values[]
+        const allValues = [];
 
         state.graphJoints.forEach(jointId => {
             const angleSeries = [];
@@ -2068,11 +2076,12 @@
             const velocitySeries = _diffSeries(angleSeries, times);
             const series = (mode === 'velocity') ? velocitySeries : _diffSeries(velocitySeries, times);
             finalSeries[jointId] = series;
-            series.forEach(v => { if (v != null) globalMax = Math.max(globalMax, Math.abs(v)); });
+            series.forEach(v => { if (v != null) allValues.push(v); });
         });
 
-        // スケール確定（データが無ければ 1 にフォールバックしてゼロ除算を防止）
-        const scale = globalMax > 0 ? globalMax * 1.15 : 1;
+        // ★ Batch2: スケールは窓内最大ではなく絶対値p98基準（スパイク1点で潰れない）。
+        //   範囲外の点は端に▲マーカーで示す（値を隠さない）
+        const scale = robustAbsScale(allValues);
         const unit = mode === 'velocity' ? '°/s' : '°/s²';
 
         // ガイドライン：0 を中心に上下対称
@@ -2089,9 +2098,11 @@
         });
         ctx.restore();
 
+        let clippedCount = 0;
         state.graphJoints.forEach((jointId, gIdx) => {
             const series = finalSeries[jointId];
             ctx.strokeStyle = GRAPH_COLORS[gIdx];
+            ctx.fillStyle = GRAPH_COLORS[gIdx];
             ctx.lineWidth = 2;
             ctx.lineJoin = 'round';
             ctx.beginPath();
@@ -2100,13 +2111,34 @@
             for (let k = 0; k < series.length; k++) {
                 const v = series[k];
                 if (v == null) { started = false; continue; } // 不連続点で線を切る
-                const x = (k / (len - 1)) * W;
-                const y = H / 2 - (v / scale) * (H * 0.45);
+                const x = ((times[k] - t0) / windowSec) * W;
+                const yRaw = H / 2 - (v / scale) * (H * 0.45);
+                const y = Math.max(3, Math.min(H - 3, yRaw));
                 if (!started) { ctx.moveTo(x, y); started = true; }
                 else { ctx.lineTo(x, y); }
+                if (yRaw !== y) {
+                    // 範囲外: 端に三角形マーカー（上向き=正方向に超過、下向き=負方向）
+                    clippedCount++;
+                    ctx.save();
+                    ctx.beginPath();
+                    if (yRaw < 3) { ctx.moveTo(x, 1); ctx.lineTo(x - 3, 7); ctx.lineTo(x + 3, 7); }
+                    else { ctx.moveTo(x, H - 1); ctx.lineTo(x - 3, H - 7); ctx.lineTo(x + 3, H - 7); }
+                    ctx.closePath(); ctx.fill();
+                    ctx.restore();
+                    ctx.beginPath();
+                    ctx.moveTo(x, y); // マーカー描画でパスが切れたため線を再開
+                }
             }
             ctx.stroke();
         });
+
+        // スケール注記（p98基準であることと範囲外点数）
+        ctx.save();
+        ctx.font = "9px monospace";
+        ctx.fillStyle = "rgba(255,255,255,0.45)";
+        const note = `p98 ±${scale.toFixed(0)}${unit}` + (clippedCount > 0 ? ` / 範囲外${clippedCount}点▲` : '');
+        ctx.fillText(note, W - ctx.measureText(note).width - 5, 11);
+        ctx.restore();
     }
 
     /* --- 角度／角速度／角加速度 表示切替 --- */
@@ -3365,37 +3397,10 @@
         return state.history; // 'all' またはフォールバック
     }
 
+    /* ROM集計の実体は analysis.js（M-1第3切り出し）。
+       有効率・中央値・p5–p95頑健ROM・孤立スパイク疑いを含む。 */
     function computeROM(frames) {
-        const acc = {};
-        allJoints.forEach(j => {
-            acc[j.id] = { id: j.id, name: j.name, min: Infinity, max: -Infinity, tMin: null, tMax: null, sum: 0, count: 0 };
-        });
-
-        frames.forEach(frame => {
-            const a = frame.a || {};
-            for (const j of allJoints) {
-                const v = a[j.id];
-                if (v === null || v === undefined || Number.isNaN(v)) continue;
-                const r = acc[j.id];
-                r.count++;
-                r.sum += v;
-                if (v < r.min) { r.min = v; r.tMin = frame.t; }
-                if (v > r.max) { r.max = v; r.tMax = frame.t; }
-            }
-        });
-
-        return allJoints.map(j => {
-            const r = acc[j.id];
-            if (r.count === 0) {
-                return { id: j.id, name: j.name, min: null, max: null, rom: null, mean: null, tMin: null, tMax: null, count: 0 };
-            }
-            return {
-                id: j.id, name: j.name,
-                min: r.min, max: r.max, rom: r.max - r.min,
-                mean: r.sum / r.count,
-                tMin: r.tMin, tMax: r.tMax, count: r.count
-            };
-        });
+        return computeRomSummary(frames, allJoints);
     }
 
     function renderRomReport() {
@@ -3405,15 +3410,22 @@
         const data = computeROM(frames);
         _lastRomData = data;
 
+        // ★ Batch2: 有効率・頑健ROM・中央値を併記し、孤立スパイク疑いの
+        //   min/max には ⚠ を付ける（値は隠さず保持する）
+        const spikeMark = (suspect) => suspect
+            ? ' <span class="rom-spike" title="孤立スパイク疑い: 前後フレームから大きく外れた単独点です（値は保持しています）">⚠</span>' : '';
         const rowsHtml = data.map(d => {
             if (d.count === 0) {
-                return `<tr><td>${d.name}</td><td colspan="5" style="color:#8b949e">データなし</td></tr>`;
+                return `<tr><td>${d.name}</td><td colspan="8" style="color:#8b949e">データなし</td></tr>`;
             }
             return `<tr>
                 <td>${d.name}</td>
-                <td>${d.min.toFixed(1)}°</td>
-                <td>${d.max.toFixed(1)}°</td>
+                <td title="有効 ${d.count} / ${frames.length} フレーム">${(d.coverage * 100).toFixed(0)}%</td>
+                <td>${d.min.toFixed(1)}°${spikeMark(d.minSpike)}</td>
+                <td>${d.max.toFixed(1)}°${spikeMark(d.maxSpike)}</td>
                 <td class="rom-highlight">${d.rom.toFixed(1)}°</td>
+                <td>${d.robustRom.toFixed(1)}°</td>
+                <td>${d.median.toFixed(1)}°</td>
                 <td>${d.mean.toFixed(1)}°</td>
                 <td>${_romFmtTime(d.tMin)} / ${_romFmtTime(d.tMax)}</td>
             </tr>`;
@@ -3421,21 +3433,24 @@
 
         const table = document.getElementById('rom-table');
         table.innerHTML =
-            `<thead><tr><th>関節</th><th>最小</th><th>最大</th><th>ROM</th><th>平均</th><th>最小/最大 時刻</th></tr></thead>` +
+            `<thead><tr><th>関節</th><th>有効率</th><th>最小</th><th>最大</th><th>ROM</th><th>頑健ROM<br>(p5–p95)</th><th>中央値</th><th>平均</th><th>最小/最大 時刻</th></tr></thead>` +
             `<tbody>${rowsHtml}</tbody>`;
 
         const status = document.getElementById('rom-status');
         if (status) {
             // ★ Batch1: 集計の前提として検出率を併記する（import直後は試行0件で非表示）
             const rate = poseDetectionRate(state.poseTotalCount, state.poseDropCount);
+            const anySpike = data.some(d => d.minSpike || d.maxSpike);
             status.textContent = `${frames.length} フレームを集計` +
-                (rate !== null ? ` / 検出率 ${(rate * 100).toFixed(1)}%（試行 ${state.poseTotalCount} 件）` : '');
+                (rate !== null ? ` / 検出率 ${(rate * 100).toFixed(1)}%（試行 ${state.poseTotalCount} 件）` : '') +
+                (anySpike ? ' / ⚠=孤立スパイク疑い（値は保持）' : '');
         }
     }
 
     function exportRomCSV() {
         if (!_lastRomData) return;
-        const lines = ['関節,最小(deg),最大(deg),ROM(deg),平均(deg),最小発生時刻(s),最大発生時刻(s),有効フレーム数'];
+        // ★ Batch2: 既存列の並びを保ち、末尾に有効率・頑健統計・スパイク疑いを追加
+        const lines = ['関節,最小(deg),最大(deg),ROM(deg),平均(deg),最小発生時刻(s),最大発生時刻(s),有効フレーム数,有効率(%),中央値(deg),p5(deg),p95(deg),頑健ROM(deg),最小スパイク疑い,最大スパイク疑い'];
         _lastRomData.forEach(d => {
             lines.push([
                 d.name,
@@ -3445,7 +3460,14 @@
                 d.mean !== null ? d.mean.toFixed(2) : '',
                 d.tMin !== null ? d.tMin.toFixed(3) : '',
                 d.tMax !== null ? d.tMax.toFixed(3) : '',
-                d.count
+                d.count,
+                d.coverage !== null ? (d.coverage * 100).toFixed(1) : '',
+                d.median !== null ? d.median.toFixed(2) : '',
+                d.p5 !== null ? d.p5.toFixed(2) : '',
+                d.p95 !== null ? d.p95.toFixed(2) : '',
+                d.robustRom !== null ? d.robustRom.toFixed(2) : '',
+                d.minSpike ? 1 : 0,
+                d.maxSpike ? 1 : 0
             ].join(','));
         });
         const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: 'text/csv;charset=utf-8;' });

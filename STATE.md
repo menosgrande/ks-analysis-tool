@@ -784,6 +784,16 @@ aria-label/data-tip欠落）がないか軽くスキャンしたが、該当な�
 - **角度グラフの欠損切断**：null区間で `started=false` とし、線でつながない（微分グラフと統一）
 - テスト：pose-math.test.js に8件追加（clampEmaAlpha / hasFreshWorld / poseDetectionRate）
 
+**Batch 2（ROM・微分グラフの頑健化）実施ログ**
+
+2026-12-09監査（Issue #2）に基づく修正。集計がスパイクと低カバレッジを無言で受ける問題への対処で、値は除去せず注記で見せる方針。
+
+- **analysis.js 新規（M-1第3切り出し）**：`computeRomSummary` / `summarizeJoint` / `_percentile` / `_isIsolatedSpike` / `robustAbsScale` / `_timeWindowStart` を純粋関数として切り出し、`analysis.test.js`（13件）を追加。`computeROM` は委譲のみに縮小
+- **ROM表・CSV**：関節ごとの有効率%（count/対象フレーム数）、中央値、p5–p95頑健ROMを追加。min/max が孤立スパイク疑い（前後から25°以上外れ、前後同士は12°以内に戻る単独点）の場合は ⚠ を付ける。CSVは既存列の後ろに追加し互換維持
+- **微分グラフ**：スケールを窓内最大から絶対値p98基準（`robustAbsScale`）に変更し、範囲外点は端に▲マーカー＋点数注記で示す
+- **グラフ窓の時刻基準化**：角度・微分とも直近5秒の時刻窓（`_timeWindowStart`）に変更し、x座標も時刻から算出。角度グラフは `_MAX_DT_GAP` 超の時刻ギャップでも線を切る
+- 平滑微分（Savitzky-Golay等）は本ドキュメントの方針（B-1再測定後）に従い未導入。導入時は生微分との切替比較を前提とする
+
 ---
 
 ## Part 2: Pose診断ツール (`pose_diagnostics/`) — 調査ログ
