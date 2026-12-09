@@ -381,10 +381,53 @@ function segmentAngleDeg(from, to, ref) {
     return Math.acos(cos) * 180 / Math.PI;
 }
 
+/* --- 複数人物の追跡選択 ---
+   MediaPipe の複数人物検出では人物の並び順がフレームごとに変わりうるため、
+   腰中心の近さで同一人物を追跡する。初回は最も大きい人物（面積最大）を選ぶ。 */
+function poseHipCenter(lm) {
+    if (!lm || !lm[23] || !lm[24]) return null;
+    return { x: (lm[23].x + lm[24].x) / 2, y: (lm[23].y + lm[24].y) / 2 };
+}
+
+function poseBBoxArea(lm) {
+    if (!lm) return 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    lm.forEach(p => {
+        if (!p) return;
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    });
+    if (!Number.isFinite(minX)) return 0;
+    return (maxX - minX) * (maxY - minY);
+}
+
+function pickTrackedPoseIndex(poses, lastHip) {
+    if (!poses || !poses.length) return -1;
+    if (!lastHip) {
+        let best = 0, bestArea = -1;
+        poses.forEach((p, i) => {
+            const a = poseBBoxArea(p);
+            if (a > bestArea) { bestArea = a; best = i; }
+        });
+        return best;
+    }
+    let best = -1, bestD = Infinity;
+    poses.forEach((p, i) => {
+        const h = poseHipCenter(p);
+        if (!h) return;
+        const d = (h.x - lastHip.x) ** 2 + (h.y - lastHip.y) ** 2;
+        if (d < bestD) { bestD = d; best = i; }
+    });
+    return best === -1 ? 0 : best;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
         clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
         boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms, formatTime,
         interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt, segmentAngleDeg,
+        poseHipCenter, poseBBoxArea, pickTrackedPoseIndex,
     };
 }

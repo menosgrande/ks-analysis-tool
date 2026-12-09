@@ -70,6 +70,16 @@ Heavy: 最高精度（高負荷）
                 <option value="2">Heavy (高精度)</option>
             </select>
 
+            <div class="setting-label">
+                <span data-tip="同時に検出する人物数。複数人の動画では腰の位置で対象を追跡し、「人物切替」で対象を変えられます
+変更後は「設定を適用」が必要です">検出人数 ℹ</span>
+            </div>
+            <select id="num-poses-select" class="btn-global full-width bg-base mb-8" aria-label="検出人数">
+                <option value="1" selected>1人</option>
+                <option value="2">2人</option>
+                <option value="3">3人</option>
+            </select>
+
             <button id="apply-model-btn" data-tip="選択したモデルを適用します
 ※解析履歴はリセットされます" class="btn-global full-width apply-btn">設定を適用</button>
             <p class="note-small">※適用すると解析履歴がリセットされます</p>
@@ -305,6 +315,8 @@ A/B区間の設定が必要です">
 
                     <!-- モバイル専用：角度オーバーレイトグルボタン -->
                     <div id="mob-overlay-toggle" title="角度表示">°</div>
+                    <!-- 複数人物検出時の対象切替（2人以上検出時のみ表示） -->
+                    <button type="button" id="person-switch-btn" onclick="switchPerson()" title="解析対象の人物を切り替え" style="display:none;">人物切替</button>
                     <!-- モバイル専用：角度オーバーレイパネル（折りたたみ） -->
                     <div id="mobile-angle-overlay"></div>
 

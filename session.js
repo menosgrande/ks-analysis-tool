@@ -42,6 +42,7 @@ function buildSessionMeta(src) {
             graphJoints: Array.isArray(src.graphJoints) ? [...src.graphJoints] : [],
             visibleJoints: Array.isArray(src.visibleJoints) ? [...src.visibleJoints] : [],
             modelComplexity: src.modelComplexity || null,
+            numPoses: src.numPoses || null,
             maxHistory: src.maxHistory || null,
             postProcessMode: src.postProcessMode || 'none',
         },
@@ -128,6 +129,7 @@ function normalizeSessionMeta(data, validJointIds) {
             visibleJoints: Array.isArray(s.visibleJoints)
                 ? s.visibleJoints.filter(id => valid.has(id)) : null,
             modelComplexity: typeof s.modelComplexity === 'string' ? s.modelComplexity : null,
+            numPoses: [1, 2, 3].includes(s.numPoses) ? s.numPoses : null,
             maxHistory: [18000, 36000, 54000].includes(s.maxHistory) ? s.maxHistory : null,
             postProcessMode: ['none', 'standard', 'oneeuro'].includes(s.postProcessMode) ? s.postProcessMode : null,
         };

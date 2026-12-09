@@ -11,6 +11,12 @@
         graphJoints: [],
         graphMode: 'angle', // 'angle' | 'velocity' | 'accel' — グラフ表示モード
         postProcessMode: 'none', // 'none' | 'standard' | 'oneeuro' — 角度系列の後処理（グラフ・ROM・CSVに適用。生値はa0に保持）
+        numPoses: 1, // 同時検出人数（1〜3）。適用はモデル再初期化時
+        trackedHip: null, // 追跡対象の腰中心（2D正規化座標）。複数人物の同一性追跡用
+        trackedIndex: -1,
+        lastPosesLm: [], // 直近フレームの全人物ランドマーク（人物切替用）
+        otherPoses: [], // 追跡対象以外の人物（薄く描画する）
+        poseCount: 0,
         visibleJoints: new Set(),
         emaAlpha: 0.5,
         trailLength: 30,
@@ -185,6 +191,8 @@
         state.lastWorldLocal = null;
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
+        state.trackedHip = null; state.trackedIndex = -1;
+        state.lastPosesLm = []; state.otherPoses = []; state.poseCount = 0;
         state.abJumping = false;
         state.isSeekingFrame = false;
         _pendingSeekTime = null;
@@ -1189,18 +1197,21 @@
                     ? "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/1/pose_landmarker_heavy.task"
                     : "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task";
 
+            const numPoses = Math.min(3, Math.max(1,
+                parseInt(document.getElementById('num-poses-select')?.value || '1') || 1));
+            state.numPoses = numPoses;
             try {
                 detector = await PoseLandmarker.createFromOptions(vision, {
                     baseOptions: { modelAssetPath: modelPath, delegate: "GPU" },
                     runningMode: "VIDEO",
-                    numPoses: 1
+                    numPoses
                 });
             } catch (gpuErr) {
                 console.warn("GPU 初期化失敗。CPU にフォールバックします:", gpuErr);
                 detector = await PoseLandmarker.createFromOptions(vision, {
                     baseOptions: { modelAssetPath: modelPath, delegate: "CPU" },
                     runningMode: "VIDEO",
-                    numPoses: 1
+                    numPoses
                 });
             }
 
@@ -1357,10 +1368,30 @@
 
     async function onPoseResults(result = {}) {
         state.poseTotalCount++;
-        const lmRaw    = sanitizeLandmarkList(result.landmarks?.[0],      false);
-        const worldRaw = sanitizeLandmarkList(result.worldLandmarks?.[0], true);
+        // 複数人物: 腰中心の近さで同一人物を追跡する（並び順は保証されないため）
+        const posesLm = Array.isArray(result.landmarks) ? result.landmarks : [];
+        state.poseCount = posesLm.length;
+        const pickIdx = pickTrackedPoseIndex(posesLm, state.trackedHip);
+        state.lastPosesLm = posesLm.map(p => sanitizeLandmarkList(p, false));
+        state.otherPoses = state.lastPosesLm.filter((p, i) => i !== pickIdx && p && p.some(Boolean));
+        _updatePersonSwitchBtn();
+        const lmRaw    = pickIdx >= 0 ? state.lastPosesLm[pickIdx] : null;
+        const worldRaw = sanitizeLandmarkList(result.worldLandmarks?.[pickIdx], true);
 
         if (!lmRaw || !lmRaw.some(Boolean)) { state.poseDropCount++; return; }
+
+        // 対象人物が入れ替わった（腰が大きく跳んだ）場合は平滑化と速度ゲートをリセットし、
+        // 別人の座標と混ぜない
+        const hip = poseHipCenter(lmRaw);
+        if (hip && state.trackedHip) {
+            const jump = Math.hypot(hip.x - state.trackedHip.x, hip.y - state.trackedHip.y);
+            if (jump > 0.3) {
+                state.isEmaResetTriggered = true;
+                state.lastReliableLandmarks = null;
+            }
+        }
+        if (hip) state.trackedHip = hip;
+        state.trackedIndex = pickIdx;
 
         lastPoseSendTime = video.currentTime;
         DIAG.poseSends++;
@@ -1595,6 +1626,33 @@
         }
 
         const prevLm = state.lastReliableLandmarks;
+
+        /* --- 0. 追跡対象以外の人物（薄く表示） --- */
+        if (state.otherPoses && state.otherPoses.length) {
+            ctx.save();
+            ctx.globalAlpha = 0.3;
+            ctx.strokeStyle = '#9aa4b2';
+            ctx.lineWidth = 2;
+            ctx.lineCap = 'round';
+            state.otherPoses.forEach(other => {
+                POSE_CONNECTIONS.forEach(conn => {
+                    const p1 = other[conn.p[0]], p2 = other[conn.p[1]];
+                    if (!p1 || !p2) return;
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x * targetW, p1.y * targetH);
+                    ctx.lineTo(p2.x * targetW, p2.y * targetH);
+                    ctx.stroke();
+                });
+                const hip = poseHipCenter(other);
+                if (hip) {
+                    ctx.beginPath();
+                    ctx.arc(hip.x * targetW, hip.y * targetH, 5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#9aa4b2';
+                    ctx.fill();
+                }
+            });
+            ctx.restore();
+        }
 
         /* --- 1. Skeleton lines --- */
         ctx.save();
@@ -2433,6 +2491,34 @@
         _graphCanvas.el.addEventListener('pointerdown', (e) => {
             _graphTapSelect(e.clientX, e.clientY);
         });
+    }
+
+    /* --- 複数人物: 対象切替 --- */
+    function _updatePersonSwitchBtn() {
+        const btn = document.getElementById('person-switch-btn');
+        if (!btn) return;
+        if (state.poseCount > 1) {
+            btn.style.display = '';
+            btn.textContent = `人物切替（${state.poseCount}人中）`;
+        } else {
+            btn.style.display = 'none';
+        }
+    }
+
+    function switchPerson() {
+        const poses = state.lastPosesLm || [];
+        if (poses.length < 2) return;
+        const hips = poses.map(p => poseHipCenter(p));
+        const order = poses.map((_, i) => i).filter(i => hips[i])
+            .sort((a, b) => hips[a].x - hips[b].x);
+        if (order.length < 2) return;
+        const curPos = order.indexOf(state.trackedIndex);
+        const next = order[(curPos + 1) % order.length];
+        state.trackedHip = hips[next];
+        state.trackedIndex = next;
+        state.isEmaResetTriggered = true;
+        state.lastReliableLandmarks = null;
+        if (video.paused) seekAndDetect(video.currentTime);
     }
 
     /* --- 角度／角速度／角加速度 表示切替 --- */
@@ -4031,6 +4117,7 @@ self.onmessage = async function(e) {
             graphJoints: state.graphJoints,
             visibleJoints: [...state.visibleJoints],
             modelComplexity: document.getElementById('model-complexity-select')?.value || null,
+            numPoses: state.numPoses,
             maxHistory: state.maxHistory,
             repeatA: state.repeatA,
             repeatB: state.repeatB,
@@ -4121,6 +4208,7 @@ self.onmessage = async function(e) {
             if (st.visibleJoints !== null) state.visibleJoints = new Set(st.visibleJoints);
             if (st.graphMode !== null) state.graphMode = st.graphMode;
             if (st.postProcessMode !== null) state.postProcessMode = st.postProcessMode;
+            if (st.numPoses !== null) state.numPoses = st.numPoses;
             if (st.maxHistory !== null) state.maxHistory = st.maxHistory;
             if (st.modelComplexity) {
                 const sel = document.getElementById('model-complexity-select');
@@ -4147,6 +4235,7 @@ self.onmessage = async function(e) {
         const setChecked = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
         setVal('history-cap-select', String(state.maxHistory));
         setVal('postprocess-select', state.postProcessMode || 'none');
+        setVal('num-poses-select', String(state.numPoses || 1));
         setVal('ema-slider', state.emaAlpha);
         setText('ema-val-label', state.emaAlpha.toFixed(2));
         setVal('vis-slider', state.visibilityThreshold);
