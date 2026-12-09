@@ -277,11 +277,49 @@ function normalizeImportedData(data) {
     return deduped;
 }
 
+/* --- 角度CSV構築（M-1第5切り出し） ---
+   frames: compactFrame 配列、joints: [{id, name, pts}]、ab: {a, b} | null。
+   列構成は従来どおり（Time, 関節角度..., AB_Marker, 関節_reliable...）。
+   BOM付与とダウンロードは呼び出し側（app.js）が担う。 */
+function buildAngleCsv(frames, joints, ab) {
+    const lines = [];
+    lines.push("Time(s)," + joints.map(j => j.name).join(",") + ",AB_Marker," +
+        joints.map(j => j.name + "_reliable").join(","));
+    const hasAB = !!ab;
+    frames.forEach(frame => {
+        const t = frame.t ?? frame.time ?? 0;
+        const row = [t.toFixed(3)];
+        joints.forEach(j => {
+            const val = (frame.a && frame.a[j.id] !== undefined)
+                ? frame.a[j.id]
+                : (frame.angles ? frame.angles[j.id] : null);
+            row.push(val !== null && val !== undefined ? val.toFixed(2) : "");
+        });
+        let marker = "";
+        if (hasAB) {
+            if (Math.abs(t - ab.a) < 0.02) marker = "A";
+            else if (Math.abs(t - ab.b) < 0.02) marker = "B";
+            else if (t > ab.a && t < ab.b) marker = "loop";
+        }
+        row.push(marker);
+        // 関節reliable = 点単位rが全点true かつ worldが存在する。rが無い旧データは空欄
+        const hasWorld = Array.isArray(frame.w) && frame.w.length > 0;
+        joints.forEach(j => {
+            if (!Array.isArray(frame.r)) { row.push(""); return; }
+            const rel = hasWorld && j.pts.every(i => frame.r[i] === true);
+            row.push(rel ? "1" : "0");
+        });
+        lines.push(row.join(","));
+    });
+    return lines.join("\n");
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         _SESSION_FORMAT_VERSION, _IMPORT_MAX_FRAMES, _IMPORT_MAX_BYTES, _LANDMARK_COUNT,
         buildSessionMeta, normalizeSessionMeta, _sanitizeSegments, _sanitizeCalibration,
         _validateLandmarkArray, _validateAngles, _validateReliability,
         validateImportedData, normalizeImportedData,
+        buildAngleCsv,
     };
 }

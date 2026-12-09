@@ -206,9 +206,16 @@ function jitterRms(series) {
     return n ? Math.sqrt(sum / n) : null;
 }
 
+/* --- 時刻表示（M-1第5切り出し: app.js から移動） --- */
+function formatTime(s) {
+    const m = Math.floor(s / 60);
+    const sec = Math.floor(s % 60);
+    return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
         clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
-        boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms,
+        boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms, formatTime,
     };
 }
