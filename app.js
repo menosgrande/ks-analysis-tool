@@ -416,6 +416,30 @@
 
     const allJoints = jointGroups.flatMap(g => g.pairs.flatMap(p => [p.l, p.r]));
 
+    /* セグメント角度（体節の鉛直に対する傾き）。関節角度と同じく a/a0 に記録し、
+       グラフ・ROM・CSV・後処理の対象にする。pts は関与ランドマーク（CSVのreliable判定用）、
+       spot はスポット/軌道表示の代表点、bones は骨長チェック対象の骨。 */
+    const segmentDefs = [
+        { id: 'seg_trunk', name: "体幹傾斜", from: [23, 24], to: [11, 12], ref: 'up', pts: [11, 12, 23, 24], spot: 11, bones: [[11, 23], [12, 24]] },
+        { id: 'seg_upperarm_l', name: "左上腕", from: [11], to: [13], ref: 'down', pts: [11, 13], spot: 13, bones: [[11, 13]] },
+        { id: 'seg_upperarm_r', name: "右上腕", from: [12], to: [14], ref: 'down', pts: [12, 14], spot: 14, bones: [[12, 14]] },
+        { id: 'seg_forearm_l', name: "左前腕", from: [13], to: [15], ref: 'down', pts: [13, 15], spot: 15, bones: [[13, 15]] },
+        { id: 'seg_forearm_r', name: "右前腕", from: [14], to: [16], ref: 'down', pts: [14, 16], spot: 16, bones: [[14, 16]] },
+        { id: 'seg_thigh_l', name: "左大腿", from: [23], to: [25], ref: 'down', pts: [23, 25], spot: 25, bones: [[23, 25]] },
+        { id: 'seg_thigh_r', name: "右大腿", from: [24], to: [26], ref: 'down', pts: [24, 26], spot: 26, bones: [[24, 26]] },
+        { id: 'seg_shank_l', name: "左下腿", from: [25], to: [27], ref: 'down', pts: [25, 27], spot: 27, bones: [[25, 27]] },
+        { id: 'seg_shank_r', name: "右下腿", from: [26], to: [28], ref: 'down', pts: [26, 28], spot: 28, bones: [[26, 28]] },
+    ];
+    const allSeries = [...allJoints, ...segmentDefs];
+    const _segById = Object.fromEntries(segmentDefs.map(d => [d.id, d]));
+    jointGroups.push({ title: "セグメント (Segments)", pairs: [
+        { l: _segById.seg_trunk, r: null },
+        { l: _segById.seg_upperarm_l, r: _segById.seg_upperarm_r },
+        { l: _segById.seg_forearm_l, r: _segById.seg_forearm_r },
+        { l: _segById.seg_thigh_l, r: _segById.seg_thigh_r },
+        { l: _segById.seg_shank_l, r: _segById.seg_shank_r },
+    ]});
+
     /* --- Landmark index helpers (MediaPipe 33-point model) --- */
     const LEFT  = [1,2,3,7,9,11,13,15,17,19,21,23,25,27,29,31];
     const RIGHT = [4,5,6,8,10,12,14,16,18,20,22,24,26,28,30,32];
@@ -531,7 +555,7 @@
     }
 
     function updateMobileOverlay(angles) {
-        allJoints.forEach(j => {
+        allSeries.forEach(j => {
             const el = document.getElementById(`mob-val-${j.id}`);
             if (!el) return;
             const angle = angles[j.id];
@@ -813,7 +837,7 @@
     ★ 修正: 現状 HTML からは使われていないが、JS API として保持（window に expose）
     ------------------------------------------------------------ */
     function spotJoint(id) {
-        const jointDef = allJoints.find(j => j.id === id);
+        const jointDef = allSeries.find(j => j.id === id);
         if (!jointDef) return;
 
         const idx = jointDef.pts[1];   // ★ 1 点だけ spot にする
@@ -831,7 +855,7 @@
     UI 更新（graph / spot の見た目を同期）
     ------------------------------------------------------------ */
     function refreshJointUI() {
-        allJoints.forEach(j => {
+        allSeries.forEach(j => {
             const togEl   = document.getElementById(`tog-${j.id}`);
             const trailEl = document.getElementById(`trail-${j.id}`);
             const cellEl  = document.getElementById(`cell-${j.id}`);
@@ -860,7 +884,7 @@
 
             /* --- 軌道ボタン：activeTrailIndex で判定 --- */
             if (trailEl) {
-                if (state.activeTrailIndex === j.pts[1]) {
+                if (state.activeTrailIndex === (j.spot ?? j.pts[1])) {
                     trailEl.classList.add('active');
                 } else {
                     trailEl.classList.remove('active');
@@ -910,9 +934,9 @@
     draw2DTrail / update3DTrail がこの index を参照する
     ------------------------------------------------------------ */
     function trailJoint(id) {
-        const jointDef = allJoints.find(j => j.id === id);
+        const jointDef = allSeries.find(j => j.id === id);
         if (!jointDef) return;
-        const idx = jointDef.pts[1];
+        const idx = jointDef.spot ?? jointDef.pts[1];
         state.activeTrailIndex = (state.activeTrailIndex === idx) ? null : idx;
         refreshJointUI();
         // ★ v14.1 fix: 一時停止中もキャンバスを即時再描画
@@ -1425,6 +1449,27 @@
             angles[j.id] = angle;
             rawAngles[j.id] = rawAngle;
             const valEl = document.getElementById(`val-${j.id}`);
+            if (valEl) valEl.innerText = angle !== null ? `${angle.toFixed(1)}°` : "--.-°";
+        });
+
+        // セグメント角度: 関節角度と同じ信頼性・骨長ゲートを通す
+        segmentDefs.forEach(d => {
+            const reliable = d.pts.every(i => isReliablePoint(lm[i], prevLm?.[i]));
+            let angle = null;
+            let rawAngle = null;
+            if (freshWorld) {
+                const fromPts = d.from.map(i => freshWorld[i]);
+                const toPts = d.to.map(i => freshWorld[i]);
+                if (fromPts.every(Boolean) && toPts.every(Boolean)) {
+                    rawAngle = segmentAngleDeg(fromPts, toPts, d.ref);
+                    const boneOk = d.bones.every(([a, b]) => !_segBad[_segKey(a, b)]);
+                    if (reliable && boneOk) angle = rawAngle;
+                    else if (reliable && !boneOk) state.boneRejectCount = (state.boneRejectCount || 0) + 1;
+                }
+            }
+            angles[d.id] = angle;
+            rawAngles[d.id] = rawAngle;
+            const valEl = document.getElementById(`val-${d.id}`);
             if (valEl) valEl.innerText = angle !== null ? `${angle.toFixed(1)}°` : "--.-°";
         });
 
@@ -2158,7 +2203,7 @@
             return;
         }
         const [id1, id2] = state.graphJoints;
-        const nameOf = id => (allJoints.find(j => j.id === id) || {}).name || id;
+        const nameOf = id => (allSeries.find(j => j.id === id) || {}).name || id;
         // 軸とガイド
         ctx.strokeStyle = "rgba(255,255,255,0.15)";
         ctx.setLineDash([4, 4]);
@@ -2372,9 +2417,9 @@
         }
         const picked = pickNearestByY(candidates, y);
         if (picked) {
-            const jointDef = allJoints.find(j => j.id === picked);
+            const jointDef = allSeries.find(j => j.id === picked);
             if (jointDef) {
-                state.activeSpotIndex = jointDef.pts[1];
+                state.activeSpotIndex = jointDef.spot ?? jointDef.pts[1];
                 refreshJointUI();
             }
         }
@@ -2410,7 +2455,7 @@
         if (!legend) return;
 
         legend.innerHTML = state.graphJoints.map((jointId, gIdx) => {
-            const joint = allJoints.find(j => j.id === jointId);
+            const joint = allSeries.find(j => j.id === jointId);
             const label = joint ? joint.name : jointId;
             return `<span class="graph-legend-item"><span class="graph-legend-dot" style="background:${GRAPH_COLORS[gIdx]}"></span>${label}</span>`;
         }).join('');
@@ -3587,8 +3632,8 @@
         // ★ M-1第5: CSV構築は session.js の buildAngleCsv へ（BOMとDLはここで担う）
         const ab = (state.repeatA !== null && state.repeatB !== null)
             ? { a: state.repeatA, b: state.repeatB } : null;
-        const csvFrames = applyPostProcessing(state.history, allJoints.map(j => j.id), state.postProcessMode);
-        const csv = buildAngleCsv(csvFrames, allJoints, ab);
+        const csvFrames = applyPostProcessing(state.history, allSeries.map(j => j.id), state.postProcessMode);
+        const csv = buildAngleCsv(csvFrames, allSeries, ab);
 
         const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
         // ★ Batch3: 動画名の拡張子を除去（analysis_xxx.mp4.csv になるのを防ぐ）
@@ -3661,8 +3706,8 @@
     /* ROM集計の実体は analysis.js（M-1第3切り出し）。
        有効率・中央値・p5–p95頑健ROM・孤立スパイク疑いを含む。 */
     function computeROM(frames) {
-        const target = applyPostProcessing(frames, allJoints.map(j => j.id), state.postProcessMode);
-        return computeRomSummary(target, allJoints);
+        const target = applyPostProcessing(frames, allSeries.map(j => j.id), state.postProcessMode);
+        return computeRomSummary(target, allSeries);
     }
 
     function renderRomReport() {
@@ -4140,7 +4185,7 @@ self.onmessage = async function(e) {
                 }
 
                 const frames = normalizeImportedData(data);
-                const meta = normalizeSessionMeta(data, allJoints.map(j => j.id));
+                const meta = normalizeSessionMeta(data, allSeries.map(j => j.id));
 
                 // ★ 検証・正規化が完了してから一括代入
                 state.history = frames;
