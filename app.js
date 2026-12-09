@@ -90,6 +90,45 @@
     let _videoObjectUrl  = null;
     let _gifExportRunning        = false;
     let _isMediaPipeInitializing = false; // ★ 修正2: MediaPipe 多重初期化防止
+    let _mpInitGen = 0; // ★ 初期化世代（タイムアウト後の再試行で旧試行の結果を無効化）
+
+    /* ★ MediaPipe初期化失敗時のUI: 再試行と「解析なしで使う」を出す。
+       以前は最終失敗時にローダー表示のままボタンがなく、保存済みセッションの
+       閲覧すらできなかった。 */
+    function _showLoaderFailure(title, detail) {
+        setLoaderProgress(title, detail, 0);
+        const loader = document.getElementById('loader');
+        if (loader) loader.style.display = '';
+        let actions = document.getElementById('loader-failure-actions');
+        if (!actions) {
+            actions = document.createElement('div');
+            actions.id = 'loader-failure-actions';
+            actions.style.cssText = 'margin-top:14px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;';
+            const retryBtn = document.createElement('button');
+            retryBtn.id = 'loader-retry-btn';
+            retryBtn.textContent = '再試行';
+            retryBtn.style.cssText = 'padding:6px 18px;background:#238636;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;';
+            retryBtn.onclick = () => {
+                actions.style.display = 'none';
+                _mpInitGen++;
+                _isMediaPipeInitializing = false;
+                initMediaPipe(0).catch(e => console.error('[KS] retry failed:', e));
+            };
+            const continueBtn = document.createElement('button');
+            continueBtn.id = 'loader-continue-btn';
+            continueBtn.textContent = '解析なしで使う（保存データの閲覧・書き出し）';
+            continueBtn.style.cssText = 'padding:6px 18px;background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:6px;cursor:pointer;font-size:13px;';
+            continueBtn.onclick = () => {
+                const l = document.getElementById('loader');
+                if (l) l.style.display = 'none';
+            };
+            actions.appendChild(retryBtn);
+            actions.appendChild(continueBtn);
+            const bar = document.getElementById('loader-bar-wrap');
+            if (bar) bar.parentNode.insertBefore(actions, bar.nextSibling);
+        }
+        actions.style.display = 'flex';
+    }
     let _gifInstance     = null;  // ★ 修正3: 実行中の GIF インスタンスを保持
     let _resumeAfterVisible = false;
 
@@ -140,6 +179,8 @@
         state.lastReliableLandmarks = null;
         state.poseDropCount = 0; state.poseTotalCount = 0; // ★ M-1: completeness統計もリセット
         state.historyTrimmed = null; // ★ Batch4
+        state.boneRef = {}; // ★ 骨長一貫性チェックの基準（セグメント別サンプル）
+        state.boneRejectCount = 0;
         state.lastWorldLocal = null;
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
@@ -1076,27 +1117,18 @@
         const MAX_RETRY = 3;
         const loader = document.getElementById('loader');
 
-        /* ★ v14.1: 10秒タイムアウト → フェイルセーフUI */
+        /* ★ 30秒タイムアウト → 失敗UI（再試行／解析なしで使う）。
+           低速回線でのモデルDLを失敗扱いしないよう、旧10秒から延長した。 */
+        const _gen = _mpInitGen;
         let _timeoutId = null;
         const _startTimeout = () => {
             _timeoutId = setTimeout(() => {
-                setLoaderProgress(
-                    '⏱ 読み込みがタイムアウトしました',
-                    'ネットワーク接続を確認し、ページをリロードしてください', 0
+                if (_gen !== _mpInitGen) return;
+                _showLoaderFailure(
+                    '⏱ 読み込みに時間がかかっています',
+                    'ネットワーク接続を確認して再試行するか、解析なしで続けてください'
                 );
-                // リロードボタンを追加
-                const bar = document.getElementById('loader-bar-wrap');
-                if (bar && !document.getElementById('loader-reload-btn')) {
-                    const btn = document.createElement('button');
-                    btn.id = 'loader-reload-btn';
-                    btn.textContent = 'ページをリロード';
-                    btn.style.cssText =
-                        'margin-top:12px;padding:6px 18px;background:#238636;' +
-                        'color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;';
-                    btn.onclick = () => location.reload();
-                    bar.parentNode.insertBefore(btn, bar.nextSibling);
-                }
-            }, 10000);
+            }, 30000);
         };
         const _clearTimeout = () => { if (_timeoutId) { clearTimeout(_timeoutId); _timeoutId = null; } };
 
@@ -1148,6 +1180,9 @@
             }
 
             _clearTimeout(); // 成功時にタイムアウトをキャンセル
+            if (_gen !== _mpInitGen) return; // 旧試行の遅延成功は無視（新試行が進行中）
+            const _fa = document.getElementById('loader-failure-actions');
+            if (_fa) _fa.style.display = 'none';
             setLoaderProgress('準備完了！', '', 100);
             console.log("MediaPipe Initialized, complexity:", complexity);
             await new Promise(r => setTimeout(r, 300));
@@ -1166,10 +1201,12 @@
                 await new Promise(r => setTimeout(r, 2000));
                 return initMediaPipe(retryCount + 1);
             } else {
-                setLoaderProgress(
-                    '初期化に失敗しました',
-                    'ページをリロードしてください: ' + e.message, 0
-                );
+                if (_gen === _mpInitGen) {
+                    _showLoaderFailure(
+                        '初期化に失敗しました',
+                        'ネットワーク接続を確認して再試行するか、解析なしで続けてください: ' + e.message
+                    );
+                }
                 _isMediaPipeInitializing = false; // ★ 修正2: 最終失敗時も解除
                 throw e;
             }
@@ -1334,6 +1371,29 @@
         //   既存の angles 計算ロジック・表示ロジックは変更していない。
         const pointReliable = lm.map((p, i) => isReliablePoint(p, prevLm?.[i]));
 
+        /* ★ 骨長一貫性チェック: world座標の骨長が基準（中央値）から25%超外れた
+           セグメントを含む関節は、ランドマーク位置が崩れているとみなして角度を
+           記録しない（a0には残す）。基準は信頼できるフレームの直近300サンプルで
+           維持し、15サンプル未満の間は判定しない。 */
+        const _segKey = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
+        const _segBad = {};
+        const _segLens = {};
+        if (freshWorld) {
+            const seen = new Set();
+            allJoints.forEach(j => {
+                [[j.pts[0], j.pts[1]], [j.pts[1], j.pts[2]]].forEach(([a, b]) => {
+                    const key = _segKey(a, b);
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    const len = boneSegmentLength(freshWorld[a], freshWorld[b]);
+                    _segLens[key] = { len, a, b };
+                    const ref = state.boneRef?.[key];
+                    const median = ref && ref.length >= 15 ? medianValue(ref) : null;
+                    _segBad[key] = !isBoneConsistent(len, median);
+                });
+            });
+        }
+
         allJoints.forEach(j => {
             const p1 = lm[j.pts[0]], p2 = lm[j.pts[1]], p3 = lm[j.pts[2]];
             const reliable =
@@ -1356,7 +1416,9 @@
                             a = a - 90;
                     }
                     rawAngle = a;
-                    if (reliable) angle = a;
+                    const boneOk = !_segBad[_segKey(j.pts[0], j.pts[1])] && !_segBad[_segKey(j.pts[1], j.pts[2])];
+                    if (reliable && boneOk) angle = a;
+                    else if (reliable && !boneOk) state.boneRejectCount = (state.boneRejectCount || 0) + 1;
                 }
             }
             angles[j.id] = angle;
@@ -1364,6 +1426,19 @@
             const valEl = document.getElementById(`val-${j.id}`);
             if (valEl) valEl.innerText = angle !== null ? `${angle.toFixed(1)}°` : "--.-°";
         });
+
+        if (freshWorld) {
+            state.boneRef ??= {};
+            Object.entries(_segLens).forEach(([key, { len, a, b }]) => {
+                if (len == null || !pointReliable[a] || !pointReliable[b]) return;
+                const ref = state.boneRef[key] ??= [];
+                const median = ref.length >= 15 ? medianValue(ref) : null;
+                if (median == null || Math.abs(len - median) / median <= 0.4) {
+                    ref.push(len);
+                    if (ref.length > 300) ref.shift();
+                }
+            });
+        }
 
         // モバイルオーバーレイに角度を反映
         updateMobileOverlay(angles);
@@ -3262,13 +3337,16 @@
             _updateFeatureAvailability(); // 初期状態は動画依存メニューを無効化
             _initDropZone();              // ドラッグ&ドロップで動画投入
 
-            await initMediaPipe();
             refreshJointUI();
 
             animate();                 // ★ 1回だけ呼ぶ
             updateSeekbarVisual();
             registerSeekbarEvents();
             installLifecycleGuards(); // ★ 修正7: visibilitychange / pagehide を登録
+
+            // ★ MediaPipe初期化は最後に。失敗しても上記のUI初期化は完了している
+            //   （失敗時はローダーに再試行／解析なしで使う、の選択肢が出る）
+            await initMediaPipe().catch(e => console.error('[KS] initMediaPipe failed:', e));
 
         } catch (e) {
             console.error("初期化エラー:", e);
@@ -3565,7 +3643,8 @@
                 (rate !== null ? ` / 検出率 ${(rate * 100).toFixed(1)}%（試行 ${state.poseTotalCount} 件）` : '') +
                 (anySpike ? ' / ⚠=孤立スパイク疑い（値は保持）' : '') +
                 // ★ Batch4: 履歴上限で削除済みの範囲を明示
-                (state.historyTrimmed ? ` / 履歴上限のため ${_romFmtTime(state.historyTrimmed.toT)} 以前（${state.historyTrimmed.count}件）を削除済み` : '');
+                (state.historyTrimmed ? ` / 履歴上限のため ${_romFmtTime(state.historyTrimmed.toT)} 以前（${state.historyTrimmed.count}件）を削除済み` : '') +
+                (state.boneRejectCount ? ` / 骨長チェックで除外 ${state.boneRejectCount}件` : '');
         }
     }
 

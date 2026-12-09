@@ -168,3 +168,25 @@ test('poseDetectionRate: 検出率を返す', () => {
 test('poseDetectionRate: dropがtotalを超えても0未満にならない', () => {
     assert.equal(poseDetectionRate(10, 20), 0);
 });
+
+test('boneSegmentLength: 3D距離を返す', () => {
+    const { boneSegmentLength } = require('./pose-math.js');
+    assert.equal(boneSegmentLength({ x: 0, y: 0, z: 0 }, { x: 3, y: 4, z: 0 }), 5);
+    assert.equal(boneSegmentLength(null, { x: 0, y: 0 }), null);
+    assert.equal(boneSegmentLength({ x: 1, y: 1, z: 0 }, { x: 1, y: 1, z: 0 }), null);
+});
+
+test('medianValue: 奇数・偶数・空', () => {
+    const { medianValue } = require('./pose-math.js');
+    assert.equal(medianValue([3, 1, 2]), 2);
+    assert.equal(medianValue([1, 2, 3, 4]), 2.5);
+    assert.equal(medianValue([]), null);
+});
+
+test('isBoneConsistent: 基準未確立はtrue、偏差25%超はfalse', () => {
+    const { isBoneConsistent } = require('./pose-math.js');
+    assert.equal(isBoneConsistent(0.3, null), true);
+    assert.equal(isBoneConsistent(0.32, 0.3), true);
+    assert.equal(isBoneConsistent(0.45, 0.3), false);
+    assert.equal(isBoneConsistent(null, 0.3), true);
+});

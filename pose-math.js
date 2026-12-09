@@ -128,7 +128,35 @@ function _diffSeries(values, times) {
 
 // Node.js (テスト実行用)・ブラウザ(classic script)の両方で動くようにする。
 // ブラウザでは module が未定義なので何もしない。
+/* --- 骨長一貫性チェック（world座標側の信頼性補強） ---
+   角度は world 座標で計算するが、信頼性判定は 2D ランドマーク側だけだった。
+   world 座標では骨の長さ（肩〜肘など）がほぼ一定のはずなので、基準長（中央値）
+   から大きく外れたフレームはランドマーク位置自体が崩れているとみなす。
+   visibility が高くても world 側が乱れるケース（A-3）を拾うための判定。 */
+function boneSegmentLength(p, q) {
+    if (!p || !q) return null;
+    const dx = p.x - q.x, dy = p.y - q.y, dz = (p.z || 0) - (q.z || 0);
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    return Number.isFinite(len) && len > 0 ? len : null;
+}
+
+function medianValue(arr) {
+    if (!arr || arr.length === 0) return null;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/* 基準長が未確立（null）の間は判定しない＝一貫しているとみなす（ブートストラップ期間）。
+   基準がある場合は偏差率が threshold を超えたら不整合。 */
+function isBoneConsistent(len, refMedian, threshold = 0.25) {
+    if (len == null || refMedian == null || refMedian <= 0) return true;
+    return Math.abs(len - refMedian) / refMedian <= threshold;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
-        clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate };
+        clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
+        boneSegmentLength, medianValue, isBoneConsistent,
+    };
 }
