@@ -267,3 +267,18 @@ test('oneEuroSeries: 静止時のジッタを抑え、ステップには速く�
     const outStep = oneEuroSeries(step, times, { minCutoff: 1.0, beta: 0.01, dCutoff: 1.0 });
     assert.ok(outStep[35] > 80, 'ステップ後5フレームで90%近くまで追従');
 });
+
+test('segmentAngleDeg: 鉛直基準の傾き（上向き/下向き・中点）', () => {
+    const { segmentAngleDeg } = require('./pose-math.js');
+    // y下向き座標: 真下方向のセグメントは down 基準で0°
+    assert.ok(Math.abs(segmentAngleDeg({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }, 'down')) < 1e-9);
+    // 水平は90°
+    assert.ok(Math.abs(segmentAngleDeg({ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 'down') - 90) < 1e-9);
+    // 体幹: 腰中点→肩中点が真上なら up 基準で0°、45°傾けば45°
+    const hipMid = [{ x: -0.1, y: 0, z: 0 }, { x: 0.1, y: 0, z: 0 }];
+    const shMid = [{ x: -0.1, y: -0.5, z: 0 }, { x: 0.1, y: -0.5, z: 0 }];
+    assert.ok(Math.abs(segmentAngleDeg(hipMid, shMid, 'up')) < 1e-9);
+    const shLean = [{ x: 0.4, y: -0.5, z: 0 }, { x: 0.6, y: -0.5, z: 0 }];
+    assert.ok(Math.abs(segmentAngleDeg(hipMid, shLean, 'up') - 45) < 1e-9);
+    assert.equal(segmentAngleDeg({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'down'), null);
+});

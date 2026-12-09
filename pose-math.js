@@ -356,10 +356,35 @@ function medianDt(times) {
     return dts.length ? medianValue(dts) : null;
 }
 
+/* --- セグメント角度（Sports2D等で標準の、体節の傾き） ---
+   from/to は点 {x,y,z} または点の配列（中点として平均する）。
+   ref: 'up'（鉛直上向き基準。体幹傾斜など）| 'down'（鉛直下向き基準。四肢など）。
+   MediaPipe world座標は y が下向きのため、上向きベクトルは (0,-1,0)。 */
+function _avgPoint(p) {
+    if (!Array.isArray(p)) return p;
+    const n = p.length;
+    return {
+        x: p.reduce((s, q) => s + q.x, 0) / n,
+        y: p.reduce((s, q) => s + q.y, 0) / n,
+        z: p.reduce((s, q) => s + q.z, 0) / n,
+    };
+}
+
+function segmentAngleDeg(from, to, ref) {
+    const a = _avgPoint(from), b = _avgPoint(to);
+    if (!a || !b) return null;
+    const vx = b.x - a.x, vy = b.y - a.y, vz = b.z - a.z;
+    const len = Math.sqrt(vx * vx + vy * vy + vz * vz);
+    if (!(len > 1e-9)) return null;
+    const ry = ref === 'up' ? -1 : 1;
+    const cos = Math.max(-1, Math.min(1, (vy * ry) / len));
+    return Math.acos(cos) * 180 / Math.PI;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
         clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
         boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms, formatTime,
-        interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt,
+        interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt, segmentAngleDeg,
     };
 }
