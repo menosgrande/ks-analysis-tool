@@ -81,11 +81,11 @@ Heavy: 最高精度（高負荷）
 
             <!-- EMA -->
             <div class="setting-label">
-                <span data-tip="骨格の動きを滑らかにするフィルター強度
-低: 応答が速い / 高: ブレが少ない">EMAスムージング ℹ</span>
+                <span data-tip="骨格の動きを滑らかにするフィルターの応答
+高: 応答が速い（ブレも拾う） / 低: ブレが少ない（動きに遅れる）">EMAスムージング ℹ</span>
                 <span id="ema-val-label">0.50</span>
             </div>
-            <input type="range" id="ema-slider" min="0" max="0.95" step="0.05" value="0.5" class="full-width">
+            <input type="range" id="ema-slider" min="0.05" max="0.95" step="0.05" value="0.5" class="full-width">
 
             <!-- Visibility -->
             <div class="setting-label">

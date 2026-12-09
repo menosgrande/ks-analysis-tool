@@ -131,7 +131,7 @@ type CompactFrame = {
 
 | フィールド | 型 | 初期値 | 説明 |
 |---|---|---|---|
-| `emaAlpha` | number | `0.5` | EMA 係数。1.0 = スムージングなし（生データ）、0.1 = 最大スムージング |
+| `emaAlpha` | number | `0.5` | EMA 係数。大きいほど生データ寄り（応答が速くブレも拾う）、小さいほど平滑化が強い。`clampEmaAlpha()`（pose-math.js）で [0.05, 0.95] に丸め、0での凍結を防ぐ（Batch 1） |
 | `smoothedLandmarks` | `Landmark2D[]`\|null | `null` | 2D EMA バッファ |
 | `smoothedWorldLandmarks` | `Landmark3D[]`\|null | `null` | 3D world EMA バッファ |
 | `lastReliableLandmarks` | 簡易配列\|null | `null` | 前フレームの 2D ランドマーク（速度フィルタ用） |
@@ -770,6 +770,19 @@ Canvas/UI層を切り出す際は、これらのオーバーレイ要素のz-ind
 このコメントブロックに追記してから値を決める運用とする。あわせて、他に簡単に
 直せるアクセシビリティ上の見落とし（img要素のalt欠落、アイコンのみボタンの
 aria-label/data-tip欠落）がないか軽くスキャンしたが、該当なし。
+
+---
+
+**Batch 1（解析値の信頼性）実施ログ**
+
+2026-12-09監査（Issue #1）に基づく修正。記録パイプラインが無言で解析値を歪める問題を潰した。
+
+- **EMA凍結防止**：スライダー min を 0.05 にし、`clampEmaAlpha()`（pose-math.js）で [0.05, 0.95] に丸める。ツールチップの方向説明（式と逆だった）を是正
+- **速度ゲート比較元のリセット統一**：シーク・ABジャンプ・相対座標トグル・録画開始で `lastReliableLandmarks=null` を追加。ABジャンプには従来なかった EMAリセット（`isEmaResetTriggered=true`）も追加（本ドキュメント「EMAリセットが必要なタイミング」の記載通り）
+- **world欠落フレームの記録分離**：角度計算と `compactFrame.w` の記録は新鮮なworld（`hasFreshWorld()`）があるフレームのみ。欠落時は `w:null`・`a`/`a0` とも null で記録し、3D表示のみ従来通り `lastWorldLocal` でフォールバックする。import側は `w:null` を `[]` に正規化するため旧形式互換は維持
+- **completenessの分母是正**：全検出呼び出し箇所で検出ゼロも `onPoseResults` に渡し試行として数える。ROMレポートのステータスに検出率（`poseDetectionRate()`）を併記
+- **角度グラフの欠損切断**：null区間で `started=false` とし、線でつながない（微分グラフと統一）
+- テスト：pose-math.test.js に8件追加（clampEmaAlpha / hasFreshWorld / poseDetectionRate）
 
 ---
 
