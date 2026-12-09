@@ -794,6 +794,16 @@ aria-label/data-tip欠落）がないか軽くスキャンしたが、該当な�
 - **グラフ窓の時刻基準化**：角度・微分とも直近5秒の時刻窓（`_timeWindowStart`）に変更し、x座標も時刻から算出。角度グラフは `_MAX_DT_GAP` 超の時刻ギャップでも線を切る
 - 平滑微分（Savitzky-Golay等）は本ドキュメントの方針（B-1再測定後）に従い未導入。導入時は生微分との切替比較を前提とする
 
+**Batch 3（セッション保存/復元の完成）実施ログ**
+
+2026-12-09監査（Issue #3）に基づく修正。「セッション保存」が history しか保存していなかった問題への対処。
+
+- **session.js 新規（M-1第4切り出し）**：`buildSessionMeta` / `normalizeSessionMeta` / `validateImportedData` / `normalizeImportedData` を純粋関数として切り出し、`session.test.js`（12件）を追加
+- **meta v2**：設定（EMA・visibility閾値・軌跡長・ドット・相対座標・グラフモード/関節・モデル選択）、A/B、区間、キャリブレーション、検出統計、動画長、exportedAt を保存し、import 時に設定UI・区間チップ・キャリブレーションバッジまで復元する。モデル選択は表示のみ復元し自動適用しない（適用は履歴リセットを伴うため、完了メッセージで明示）。旧形式（v14.1）JSONも読み込める
+- **import検証強化**：`r`（boolean配列）/`a0`（角度検証）を検証、ランドマーク数を0か33に限定、visibility範囲チェック、重複時刻（1ms未満）を後勝ちで統合して history 不変条件を維持、parse前に64MBのサイズ上限
+- **CSV**：関節ごとの reliable 列（点単位r全点true かつ world存在）を末尾追加。ファイル名の拡張子二重化（`analysis_xxx.mp4.csv`）を修正
+- 動画未読込でも import したセッションの長さでA/Bマーカーを表示できるよう `state.sessionDuration` を追加
+
 ---
 
 ## Part 2: Pose診断ツール (`pose_diagnostics/`) — 調査ログ
