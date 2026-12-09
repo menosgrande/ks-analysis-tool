@@ -282,3 +282,16 @@ test('segmentAngleDeg: 鉛直基準の傾き（上向き/下向き・中点）',
     assert.ok(Math.abs(segmentAngleDeg(hipMid, shLean, 'up') - 45) < 1e-9);
     assert.equal(segmentAngleDeg({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 'down'), null);
 });
+
+test('pickTrackedPoseIndex: 初回は最大人物、以降は腰中心の近さで追跡', () => {
+    const { pickTrackedPoseIndex, poseHipCenter } = require('./pose-math.js');
+    const mk = (cx, cy, s) => Array.from({ length: 33 }, () => ({ x: cx, y: cy })).map((p, i) =>
+        i === 23 ? { x: cx - 0.05 * s, y: cy } : i === 24 ? { x: cx + 0.05 * s, y: cy } :
+        i === 11 ? { x: cx - 0.1 * s, y: cy - 0.3 * s } : i === 27 ? { x: cx, y: cy + 0.4 * s } : p);
+    const small = mk(0.2, 0.5, 0.5);
+    const big = mk(0.7, 0.5, 1.5);
+    assert.equal(pickTrackedPoseIndex([small, big], null), 1);
+    assert.equal(pickTrackedPoseIndex([big, small], poseHipCenter(small)), 1);
+    assert.equal(pickTrackedPoseIndex([], null), -1);
+    assert.equal(pickTrackedPoseIndex([small], { x: 0.9, y: 0.9 }), 0);
+});
