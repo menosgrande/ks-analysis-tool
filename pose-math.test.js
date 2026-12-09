@@ -190,3 +190,33 @@ test('isBoneConsistent: 基準未確立はtrue、偏差25%超はfalse', () => {
     assert.equal(isBoneConsistent(0.45, 0.3), false);
     assert.equal(isBoneConsistent(null, 0.3), true);
 });
+
+test('applySavitzkyGolay: 直線は保存され、ノイズは減る', () => {
+    const { applySavitzkyGolay, jitterRms } = require('./pose-math.js');
+    const ramp = Array.from({ length: 20 }, (_, i) => i * 2);
+    const smoothed = applySavitzkyGolay(ramp, 7);
+    assert.ok(Math.abs(smoothed[10] - 20) < 1e-9);
+    // 決定的な疑似ノイズ（sin合成）でジッタが下がること
+    const noisy = ramp.map((v, i) => v + Math.sin(i * 12.9898) * 3);
+    assert.ok(jitterRms(applySavitzkyGolay(noisy, 7)) < jitterRms(noisy));
+});
+
+test('applySavitzkyGolay: nullを含む窓は元の値を残す', () => {
+    const { applySavitzkyGolay } = require('./pose-math.js');
+    const s = [1, 2, 3, null, 5, 6, 7, 8, 9];
+    const out = applySavitzkyGolay(s, 5);
+    assert.equal(out[3], null);
+    assert.equal(out[2], 3);
+});
+
+test('emaSeries: nullで途切れ、次値から再開する', () => {
+    const { emaSeries } = require('./pose-math.js');
+    const out = emaSeries([10, 20, null, 40], 0.5);
+    assert.deepEqual(out, [10, 15, null, 40]);
+});
+
+test('jitterRms: 定数系列は0、不足時はnull', () => {
+    const { jitterRms } = require('./pose-math.js');
+    assert.equal(jitterRms([5, 5, 5, 5]), 0);
+    assert.equal(jitterRms([5, null, 5]), null);
+});

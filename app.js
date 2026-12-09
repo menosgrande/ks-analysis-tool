@@ -3245,6 +3245,15 @@
         };
     }
 
+    // 履歴上限セレクト（即時反映。セッションmetaにも保存される）
+        const historyCapSel = document.getElementById('history-cap-select');
+        if (historyCapSel) {
+            historyCapSel.addEventListener('change', (e) => {
+                const v = parseInt(e.target.value);
+                if ([18000, 36000, 54000].includes(v)) state.maxHistory = v;
+            });
+        }
+
     // Apply model button
         const applyBtn = document.getElementById('apply-model-btn');
             if (applyBtn) {
@@ -3921,6 +3930,7 @@ self.onmessage = async function(e) {
             graphJoints: state.graphJoints,
             visibleJoints: [...state.visibleJoints],
             modelComplexity: document.getElementById('model-complexity-select')?.value || null,
+            maxHistory: state.maxHistory,
             repeatA: state.repeatA,
             repeatB: state.repeatB,
             segments: state.segments,
@@ -4009,6 +4019,7 @@ self.onmessage = async function(e) {
             if (st.graphJoints !== null) state.graphJoints = st.graphJoints;
             if (st.visibleJoints !== null) state.visibleJoints = new Set(st.visibleJoints);
             if (st.graphMode !== null) state.graphMode = st.graphMode;
+            if (st.maxHistory !== null) state.maxHistory = st.maxHistory;
             if (st.modelComplexity) {
                 const sel = document.getElementById('model-complexity-select');
                 if (sel && [...sel.options].some(o => o.value === st.modelComplexity)) {
@@ -4032,6 +4043,7 @@ self.onmessage = async function(e) {
         const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
         const setText = (id, v) => { const el = document.getElementById(id); if (el) el.innerText = v; };
         const setChecked = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v; };
+        setVal('history-cap-select', String(state.maxHistory));
         setVal('ema-slider', state.emaAlpha);
         setText('ema-val-label', state.emaAlpha.toFixed(2));
         setVal('vis-slider', state.visibilityThreshold);

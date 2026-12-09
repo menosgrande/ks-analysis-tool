@@ -154,9 +154,61 @@ function isBoneConsistent(len, refMedian, threshold = 0.25) {
     return Math.abs(len - refMedian) / refMedian <= threshold;
 }
 
+/* --- フィルタ候補（B-1再測定用。本体の解析経路には未配線） ---
+   STATE方針: フィルタ刷新は実データで評価してから採用する。ここでは評価に
+   使う候補フィルタを純粋関数として用意し、tools/filter-eval.js が実セッション
+   データに対して現行EMAと比較する。採用時は生値と切替可能にすること。 */
+
+/* Savitzky-Golay 平滑化係数（2次多項式、窓5/7/9）。係数和は1。 */
+const _SG_COEFFS = {
+    5: [-3, 12, 17, 12, -3].map(v => v / 35),
+    7: [-2, 3, 6, 7, 6, 3, -2].map(v => v / 21),
+    9: [-21, 14, 39, 54, 59, 54, 39, 14, -21].map(v => v / 231),
+};
+
+/* null を含む窓は平滑化せず元の値を残す（欠損区間を跨いで混ぜない）。 */
+function applySavitzkyGolay(series, windowSize = 7) {
+    const coeffs = _SG_COEFFS[windowSize];
+    if (!coeffs) throw new Error(`unsupported SG window: ${windowSize}`);
+    const half = Math.floor(windowSize / 2);
+    return series.map((v, i) => {
+        if (v == null) return null;
+        let sum = 0;
+        for (let k = -half; k <= half; k++) {
+            const x = series[i + k];
+            if (x == null) return v; // 窓内に欠損があれば元の値
+            sum += coeffs[k + half] * x;
+        }
+        return sum;
+    });
+}
+
+/* 系列へのEMA（null は直前値を保持せず null のまま。次に値が来たらそこから再開）。 */
+function emaSeries(series, alpha) {
+    const a = clampEmaAlpha(alpha);
+    let prev = null;
+    return series.map(v => {
+        if (v == null) { prev = null; return null; }
+        prev = prev == null ? v : prev + a * (v - prev);
+        return prev;
+    });
+}
+
+/* ジッタ指標: 2階差分の二乗平均平方根（小さいほど滑らか）。null を跨ぐ箇所は除外。 */
+function jitterRms(series) {
+    let sum = 0, n = 0;
+    for (let i = 1; i < series.length - 1; i++) {
+        const a = series[i - 1], b = series[i], c = series[i + 1];
+        if (a == null || b == null || c == null) continue;
+        const d2 = c - 2 * b + a;
+        sum += d2 * d2; n++;
+    }
+    return n ? Math.sqrt(sum / n) : null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
         clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
-        boneSegmentLength, medianValue, isBoneConsistent,
+        boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms,
     };
 }
