@@ -901,11 +901,18 @@
     ============================================================ */
     let scene, camera, renderer, controls;
 
-    const objGroup = new THREE.Group();
-    objGroup.points = new THREE.Group();
-    objGroup.lines = new THREE.Group();
-    objGroup.dots = new THREE.Group();
-    objGroup.trail = new THREE.Group();
+    /* ★ Batch5: THREE CDN読込失敗でスクリプト全体が止まらないようにする。
+       以前はトップレベルの new THREE.Group() が例外を投げ、後続の初期化
+       （キーボードリスナ登録等）まで実行されなかった。未読込時は3D描画だけを
+       無効化し、2D・グラフ・解析・書き出しは通常通り動かす。 */
+    const _THREE_OK = typeof THREE !== 'undefined';
+
+    const _stubGroup = () => ({ children: [], add() {}, remove() {}, scale: { z: 1 } });
+    const objGroup = _THREE_OK ? new THREE.Group() : _stubGroup();
+    objGroup.points = _THREE_OK ? new THREE.Group() : _stubGroup();
+    objGroup.lines = _THREE_OK ? new THREE.Group() : _stubGroup();
+    objGroup.dots = _THREE_OK ? new THREE.Group() : _stubGroup();
+    objGroup.trail = _THREE_OK ? new THREE.Group() : _stubGroup();
 
     objGroup.add(objGroup.points);
     objGroup.add(objGroup.lines);
@@ -916,24 +923,32 @@
        GCの発生を排除してカクつきを防ぐ。                          */
     const _TRAIL_MAX_PTS  = 300; // CatmullRom展開後の最大頂点数（余裕を持たせる）
     const _trailPositions = new Float32Array(_TRAIL_MAX_PTS * 3);
-    const _trailGeo = new THREE.BufferGeometry();
-    _trailGeo.setAttribute('position',
-        new THREE.BufferAttribute(_trailPositions, 3));
-    _trailGeo.setDrawRange(0, 0); // 初期は描画なし
-    const _trailMat = new THREE.LineBasicMaterial({
-        color: 0xffd27f, transparent: true, opacity: 0.45
-    });
-    const _trailLine = new THREE.Line(_trailGeo, _trailMat);
-    objGroup.trail.add(_trailLine); // 一度だけ追加、以後は属性更新のみ
+    const _trailGeo = _THREE_OK ? new THREE.BufferGeometry() : null;
+    if (_THREE_OK) {
+        _trailGeo.setAttribute('position',
+            new THREE.BufferAttribute(_trailPositions, 3));
+        _trailGeo.setDrawRange(0, 0); // 初期は描画なし
+        const _trailMat = new THREE.LineBasicMaterial({
+            color: 0xffd27f, transparent: true, opacity: 0.45
+        });
+        const _trailLine = new THREE.Line(_trailGeo, _trailMat);
+        objGroup.trail.add(_trailLine); // 一度だけ追加、以後は属性更新のみ
+    }
 
     /* ★ v14.1: Trail Vector3 プール — new THREE.Vector3() を毎フレーム呼ばない */
-    const _trailV3Pool = Array.from({ length: _TRAIL_MAX_PTS }, () => new THREE.Vector3());
+    const _trailV3Pool = _THREE_OK
+        ? Array.from({ length: _TRAIL_MAX_PTS }, () => new THREE.Vector3())
+        : [];
 
     // ★★★ これが無いと 3D が後ろ向きになる ★★★
     objGroup.scale.z = -1;
 
     function initThree() {
         const container = document.getElementById('three-container');
+        if (!_THREE_OK) {
+            if (container) container.innerHTML = '<div style="padding:16px;color:#8b949e;font-size:12px">Three.js を読み込めなかったため 3D 表示は無効です（2D・グラフ・解析は利用できます）。ネットワーク接続を確認して再読み込みしてください。</div>';
+            return;
+        }
 
         scene = new THREE.Scene();
         camera = new THREE.PerspectiveCamera(
@@ -1015,6 +1030,7 @@
        8. Camera Presets
     ============================================================ */
     function setCamera(type) {
+        if (!_THREE_OK || !camera) return;
         if (!camera || !controls) return;
 
         // 1. カメラ位置の変更
@@ -1733,10 +1749,10 @@
     const _LINE_COLS   = { L: _COLOR_L, R: _COLOR_R, C: _COLOR_C };
 
     /* --- 共有ジオメトリ --- */
-    const _dotBaseGeo  = new THREE.SphereGeometry(0.02, 8, 8);
+    const _dotBaseGeo  = _THREE_OK ? new THREE.SphereGeometry(0.02, 8, 8) : null;
 
     /* --- Dot Pool per color (33 slots each, 7 colors) --- */
-    const _dotPools = _COLORS_HEX.map(hex => {
+    const _dotPools = _THREE_OK ? _COLORS_HEX.map(hex => {
         const pool = [];
         const mat  = new THREE.MeshBasicMaterial({
             color: hex, transparent: true, opacity: 0.35
@@ -1753,10 +1769,10 @@
             pool.push(mesh);
         }
         return pool;
-    });
+    }) : [];
 
     /* --- Line Pool per color (POSE_CONNECTIONS.length slots each, 3 colors) --- */
-    const _linePools = [_COLOR_L, _COLOR_R, _COLOR_C].map(ci => {
+    const _linePools = _THREE_OK ? [_COLOR_L, _COLOR_R, _COLOR_C].map(ci => {
         const pool = [];
         const lineMat = new THREE.LineBasicMaterial({
             color: _COLORS_HEX[ci], transparent: true, opacity: 0.9
@@ -1771,7 +1787,7 @@
             pool.push({ line, positions, geo });
         }
         return pool;
-    });
+    }) : [];
 
     /* --- Pool スロットカウンター（フレームごとにリセット） --- */
     const _dotSlot  = new Int32Array(7);  // 色別の使用済みスロット数
@@ -1784,6 +1800,7 @@
     //   「後方互換のために残す」より削除する方が安全と判断した。
 
     function draw3D(worldLocal) {
+        if (!_THREE_OK) return;
         if (!worldLocal || !objGroup) return;
 
         const scale   = 1.5;
@@ -1880,6 +1897,7 @@
         ・毎フレームのヒープ確保ゼロ
     ============================================================ */
     function update3DTrail(worldLocal) {
+        if (!_THREE_OK) return;
         const idx = state.activeTrailIndex;
 
         if (idx === null || idx === undefined) {
@@ -3380,7 +3398,7 @@
             }
         }
 
-        if (needs) {
+        if (needs && renderer) {
             renderer.render(scene, camera);
             state.needsRender3D = false;
         }
