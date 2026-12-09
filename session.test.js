@@ -115,3 +115,12 @@ test('normalizeImportedData: r/a0は存在する場合のみ引き継ぐ', () =>
     assert.equal('r' in frames[0], false);
     assert.equal('a0' in frames[0], false);
 });
+
+test('historyTrimmed: meta往復で保持され、不正値は落とされる', () => {
+    const meta = buildSessionMeta({ historyTrimmed: { fromT: 0, toT: 12.5, count: 1800 } });
+    assert.deepEqual(meta.historyTrimmed, { fromT: 0, toT: 12.5, count: 1800 });
+    const m = normalizeSessionMeta(meta, JOINTS);
+    assert.deepEqual(m.historyTrimmed, { fromT: 0, toT: 12.5, count: 1800 });
+    const bad = normalizeSessionMeta({ historyTrimmed: { fromT: 5, toT: 1 } }, JOINTS);
+    assert.equal(bad.historyTrimmed, null);
+});

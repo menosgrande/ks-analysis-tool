@@ -804,6 +804,15 @@ aria-label/data-tip欠落）がないか軽くスキャンしたが、該当な�
 - **CSV**：関節ごとの reliable 列（点単位r全点true かつ world存在）を末尾追加。ファイル名の拡張子二重化（`analysis_xxx.mp4.csv`）を修正
 - 動画未読込でも import したセッションの長さでA/Bマーカーを表示できるよう `state.sessionDuration` を追加
 
+**Batch 4（操作性・アクセシビリティ）実施ログ**
+
+2026-12-09監査（Issue #4）に基づく修正。既存の操作モデルは保ち、摩擦だけを直した。
+
+- **ズーム許可**：viewport から `maximum-scale` / `user-scalable=no` を除去
+- **button化とキーボード対応**：データメニュー項目・モーダル閉じる・設定ドロワー閉じる・出力タブを `<button>` 化し、アイコンのみのボタンに aria-label を追加。`:focus-visible` のアウトラインを追加。Escape は最前面のモーダル→データメニュー→設定ドロワー→モバイルサイドバーの順に閉じ、モーダルを開いたら閉じるボタン（キャリブレーションは入力欄）へフォーカスする
+- **グラフタップ選択（UX-2原因Bの残り）**：角度グラフ上のタップで最寄り系列の関節を選択（スポット表示）し、タップ時刻へシークする。微分モードでも同じ座標系で選択できる（`pickNearestByY`、analysis.js）
+- **history上限の明示**：18,000件超で古い10%を削除する際、削除済み範囲を `state.historyTrimmed` に記録し、ROMステータスと export meta（`historyTrimmed`）に明示する。削除件数は最低1件を保証
+
 ---
 
 ## Part 2: Pose診断ツール (`pose_diagnostics/`) — 調査ログ
