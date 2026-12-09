@@ -51,6 +51,8 @@ function buildSessionMeta(src) {
             total: src.poseTotalCount || 0,
             drop: src.poseDropCount || 0,
         },
+        // ★ Batch4: 履歴上限で削除済みの範囲（無言削除の明示）
+        historyTrimmed: src.historyTrimmed ? { ...src.historyTrimmed } : null,
     };
 }
 
@@ -102,6 +104,7 @@ function normalizeSessionMeta(data, validJointIds) {
         segments: [],
         calibration: null,
         poseStats: null,
+        historyTrimmed: null,
     };
     if (!data || typeof data !== 'object') return meta;
 
@@ -133,6 +136,14 @@ function normalizeSessionMeta(data, validJointIds) {
 
     meta.segments = _sanitizeSegments(data.segments);
     meta.calibration = _sanitizeCalibration(data.calibration);
+
+    const ht = data.historyTrimmed;
+    if (ht && _isFiniteNum(ht.fromT) && _isFiniteNum(ht.toT) && ht.toT >= ht.fromT) {
+        meta.historyTrimmed = {
+            fromT: ht.fromT, toT: ht.toT,
+            count: _isFiniteNum(ht.count) ? Math.floor(ht.count) : 0,
+        };
+    }
 
     const ps = data.poseStats;
     if (ps && _isFiniteNum(ps.total) && _isFiniteNum(ps.drop) && ps.total >= 0 && ps.drop >= 0) {

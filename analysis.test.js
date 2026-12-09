@@ -116,3 +116,16 @@ test('_timeWindowStart: 直近N秒の開始位置を返す', () => {
     assert.equal(_timeWindowStart(frames, 301, 10, 20), 0);
     assert.equal(_timeWindowStart(frames, 31, 1, 5), 0);
 });
+
+test('pickNearestByY: 最も近い系列を選ぶ', () => {
+    const { pickNearestByY } = require('./analysis.js');
+    const c = [{ id: 'a', y: 10 }, { id: 'b', y: 100 }, { id: 'c', y: 55 }];
+    assert.equal(pickNearestByY(c, 52), 'c');
+    assert.equal(pickNearestByY(c, 12), 'a');
+});
+
+test('pickNearestByY: 閾値外はnull', () => {
+    const { pickNearestByY } = require('./analysis.js');
+    assert.equal(pickNearestByY([{ id: 'a', y: 10 }], 100), null);
+    assert.equal(pickNearestByY([], 50), null);
+});

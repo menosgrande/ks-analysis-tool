@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>KANSETSU-SCOPE v15i | Integrated Professional</title>
 
     <!-- External Libraries -->
@@ -54,7 +54,7 @@
         <!-- Drawer Header -->
         <div class="drawer-section-title">
             <span><i class="fas fa-sliders-h"></i> 設定</span>
-            <i class="fas fa-times drawer-close" onclick="toggleSettings()"></i>
+            <button type="button" class="drawer-close" onclick="toggleSettings()" aria-label="設定を閉じる"><i class="fas fa-times" aria-hidden="true"></i></button>
         </div>
 
         <!-- 解析モデル -->
@@ -147,43 +147,43 @@ CFR動画を推奨します。">
             <div id="unsaved-dot"></div>
             <div class="hd-menu" id="hd-data-menu">
                 <div class="hd-menu-heading">セッション</div>
-                <div class="hd-menu-item" onclick="exportJSON(); closeDataMenu()" data-tip="解析データをJSONで保存
+                <button type="button" class="hd-menu-item" onclick="exportJSON(); closeDataMenu()" data-tip="解析データをJSONで保存
 後からインポートして再利用できます">
                     <i class="fas fa-file-download"></i>
                     <div>
                         <div>セッション保存</div>
                         <div class="hd-menu-desc">解析データをJSON形式で保存。再読込で続きから再生できる。</div>
                     </div>
-                </div>
-                <div class="hd-menu-item" onclick="document.getElementById('jsonInput').click(); closeDataMenu()" data-tip="以前に保存したJSONを読み込みます
+                </button>
+                <button type="button" class="hd-menu-item" onclick="document.getElementById('jsonInput').click(); closeDataMenu()" data-tip="以前に保存したJSONを読み込みます
 現在の解析データは上書きされます">
                     <i class="fas fa-file-upload"></i>
                     <div>
                         <div>セッション読込</div>
                         <div class="hd-menu-desc">保存済みJSONを読み込んで解析を再現する。</div>
                     </div>
-                </div>
+                </button>
                 <div class="hd-menu-sep"></div>
                 <div class="hd-menu-heading">エクスポート</div>
-                <div class="hd-menu-item" id="menu-item-export-csv" onclick="exportCSV(); closeDataMenu()" data-tip="角度・座標データをCSVで書き出し
+                <button type="button" class="hd-menu-item" id="menu-item-export-csv" onclick="exportCSV(); closeDataMenu()" data-tip="角度・座標データをCSVで書き出し
 Excelやスプレッドシートで分析できます">
                     <i class="fas fa-table"></i>
                     <div>
                         <div>角度データ CSV 書き出し</div>
                         <div class="hd-menu-desc">各関節の角度をExcel等で開ける形式で出力する。</div>
                     </div>
-                </div>
-                <div class="hd-menu-item" id="menu-item-export-modal" onclick="openExportModal(); closeDataMenu()" data-tip="GIF・PNG・3D動画を出力します
+                </button>
+                <button type="button" class="hd-menu-item" id="menu-item-export-modal" onclick="openExportModal(); closeDataMenu()" data-tip="GIF・PNG・3D動画を出力します
 A/B区間の設定が必要です">
                     <i class="fas fa-film"></i>
                     <div>
                         <div>GIF / 画像 / 動画 を出力</div>
                         <div class="hd-menu-desc">A/B区間をGIFに、現在フレームをPNGに、3DをMP4に保存。</div>
                     </div>
-                </div>
+                </button>
                 <div class="hd-menu-sep"></div>
                 <div class="hd-menu-heading">実寸計測（cm）</div>
-                <div class="hd-menu-item" id="menu-item-calibration" onclick="startCalibration(); closeDataMenu()" data-tip="動画上の2点をクリックし、実際の距離(cm)を入力します
+                <button type="button" class="hd-menu-item" id="menu-item-calibration" onclick="startCalibration(); closeDataMenu()" data-tip="動画上の2点をクリックし、実際の距離(cm)を入力します
 以後、距離計測ツールで実寸換算ができるようになります
 ※2D画像上の比例換算のため、奥行きの違いによる誤差が生じます">
                     <i class="fas fa-ruler"></i>
@@ -194,30 +194,30 @@ A/B区間の設定が必要です">
                         </div>
                         <div class="hd-menu-desc">基準2点をクリックして実測cmを入力。距離計測の基準になります。</div>
                     </div>
-                </div>
-                <div class="hd-menu-item" id="menu-item-measurement" onclick="startMeasurement(); closeDataMenu()" data-tip="キャリブレーション済みの場合、動画上の2点間の実寸距離(cm)を計測します">
+                </button>
+                <button type="button" class="hd-menu-item" id="menu-item-measurement" onclick="startMeasurement(); closeDataMenu()" data-tip="キャリブレーション済みの場合、動画上の2点間の実寸距離(cm)を計測します">
                     <i class="fas fa-ruler-horizontal"></i>
                     <div>
                         <div>距離を計測(cm)</div>
                         <div class="hd-menu-desc">動画上の2点をクリックして実寸距離を表示。要キャリブレーション。</div>
                     </div>
-                </div>
+                </button>
                 <div class="hd-menu-sep"></div>
                 <div class="hd-menu-heading">レポート</div>
-                <div class="hd-menu-item" id="menu-item-rom" onclick="openRomModal(); closeDataMenu()" data-tip="関節ごとの可動域(ROM)を集計します
+                <button type="button" class="hd-menu-item" id="menu-item-rom" onclick="openRomModal(); closeDataMenu()" data-tip="関節ごとの可動域(ROM)を集計します
 全体・A/B区間・保存済み区間から範囲を選べます">
                     <i class="fas fa-ruler-combined"></i>
                     <div>
                         <div>可動域(ROM)レポート</div>
                         <div class="hd-menu-desc">関節ごとの最小・最大・可動域・平均角度を集計してテーブル表示。</div>
                     </div>
-                </div>
+                </button>
             </div>
         </div>
 
         <div style="flex:1"></div>
 
-        <button class="btn-global" id="btn-sidebar-toggle" onclick="toggleMobileSidebar()" title="サイドバー" style="display:none">
+        <button class="btn-global" id="btn-sidebar-toggle" onclick="toggleMobileSidebar()" title="サイドバー" aria-label="サイドバー" style="display:none">
             <i class="fas fa-bars"></i>
         </button>
 
@@ -263,7 +263,7 @@ A/B区間の設定が必要です">
                     </div>
                     <canvas id="canvas-2d"></canvas>
                     <div id="angle-labels"></div>
-                    <canvas id="graph-overlay"></canvas>
+                    <canvas id="graph-overlay" title="タップで関節選択・時刻ジャンプ"></canvas>
                     <div id="graph-legend"></div>
                     <div id="graph-mode-toggle">
                         <button class="graph-mode-btn active" data-mode="angle" data-tip-below="関節角度の時系列（0〜180°）" onclick="setGraphMode('angle')">角度</button>
@@ -299,7 +299,7 @@ A/B区間の設定が必要です">
                         <button class="btn-vp" onclick="setCamera('front')" data-tip="正面ビュー">正</button>
                         <button class="btn-vp" onclick="setCamera('side')" data-tip="側面ビュー">側</button>
                         <button class="btn-vp" onclick="setCamera('top')" data-tip="上面ビュー">上</button>
-                        <button class="btn-vp" onclick="setCamera('reset')" data-tip="カメラをリセット">
+                        <button class="btn-vp" onclick="setCamera('reset')" data-tip="カメラをリセット" aria-label="カメラをリセット">
                             <i class="fas fa-undo"></i>
                         </button>
                     </div>
@@ -348,15 +348,15 @@ A/B区間の設定が必要です">
                     </div>
 
                     <!-- Frame step -->
-                    <button class="btn-global" onclick="seek(-10/30)" data-tip="10フレーム戻る [Shift+←]">
+                    <button class="btn-global" onclick="seek(-10/30)" data-tip="10フレーム戻る [Shift+←]" aria-label="10フレーム戻る">
                         <i class="fas fa-angles-left"></i>
                     </button>
-                    <button class="btn-global" onclick="seek(-1/30)" data-tip="1フレーム戻る [←]">
+                    <button class="btn-global" onclick="seek(-1/30)" data-tip="1フレーム戻る [←]" aria-label="1フレーム戻る">
                         <i class="fas fa-angle-left"></i>
                     </button>
 
                     <!-- Play -->
-                    <button class="play-btn" id="btn-play" data-tip="再生 / 一時停止 [Space]">
+                    <button class="play-btn" id="btn-play" data-tip="再生 / 一時停止 [Space]" aria-label="再生 / 一時停止">
                         <i class="fas fa-play"></i>
                     </button>
 
@@ -368,10 +368,10 @@ A/B区間の設定が必要です">
                     <!-- ★ Bug fix: 2D録画ステータス表示要素（_setRec2dUI が参照） -->
                     <span id="rec2d-status" class="exp-status" style="font-size:11px;margin-left:4px;"></span>
 
-                    <button class="btn-global" onclick="seek(1/30)" data-tip="1フレーム進む [→]">
+                    <button class="btn-global" onclick="seek(1/30)" data-tip="1フレーム進む [→]" aria-label="1フレーム進む">
                         <i class="fas fa-angle-right"></i>
                     </button>
-                    <button class="btn-global" onclick="seek(10/30)" data-tip="10フレーム進む [Shift+→]">
+                    <button class="btn-global" onclick="seek(10/30)" data-tip="10フレーム進む [Shift+→]" aria-label="10フレーム進む">
                         <i class="fas fa-angles-right"></i>
                     </button>
 
@@ -423,13 +423,13 @@ A/B区間の設定が必要です">
 
             <div class="export-header">
                 <span><i class="fas fa-magic" style="color:var(--accent);margin-right:6px"></i>書き出し</span>
-                <span class="export-header-close" onclick="closeExportModal()">×</span>
+                <button type="button" class="export-header-close" onclick="closeExportModal()" aria-label="閉じる">×</button>
             </div>
 
             <div class="exp-tabs">
-                <div class="exp-tab active" onclick="switchExpTab('gif')">GIF アニメ</div>
-                <div class="exp-tab"        onclick="switchExpTab('png')">画像（PNG）</div>
-                <div class="exp-tab"        onclick="switchExpTab('3d')">3D 動画</div>
+                <button type="button" class="exp-tab active" onclick="switchExpTab('gif')">GIF アニメ</button>
+                <button type="button" class="exp-tab" onclick="switchExpTab('png')">画像（PNG）</button>
+                <button type="button" class="exp-tab" onclick="switchExpTab('3d')">3D 動画</button>
             </div>
 
             <div class="exp-panels">
@@ -499,7 +499,7 @@ A/B区間の設定が必要です">
         <div class="export-card rom-card">
             <div class="export-header">
                 <span><i class="fas fa-ruler-combined" style="color:var(--accent);margin-right:6px"></i>可動域(ROM)レポート</span>
-                <span class="export-header-close" onclick="closeRomModal()">×</span>
+                <button type="button" class="export-header-close" onclick="closeRomModal()" aria-label="閉じる">×</button>
             </div>
             <div class="exp-panels">
                 <div class="exp-panel active" style="padding:16px;">
@@ -527,7 +527,7 @@ A/B区間の設定が必要です">
         <div class="export-card" style="width:300px;">
             <div class="export-header">
                 <span><i class="fas fa-ruler" style="color:var(--accent);margin-right:6px"></i>実測距離を入力</span>
-                <span class="export-header-close" onclick="cancelTwoPointCapture()">×</span>
+                <button type="button" class="export-header-close" onclick="cancelTwoPointCapture()" aria-label="閉じる">×</button>
             </div>
             <div class="exp-panels">
                 <div class="exp-panel active" style="padding:16px;">
@@ -556,7 +556,7 @@ A/B区間の設定が必要です">
         <div class="export-card" style="width:280px;">
             <div class="export-header">
                 <span><i class="fas fa-ruler-horizontal" style="color:var(--accent);margin-right:6px"></i>計測結果</span>
-                <span class="export-header-close" onclick="closeMeasureResult()">×</span>
+                <button type="button" class="export-header-close" onclick="closeMeasureResult()" aria-label="閉じる">×</button>
             </div>
             <div class="exp-panels">
                 <div class="exp-panel active" style="padding:20px;text-align:center;">

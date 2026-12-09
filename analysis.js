@@ -130,9 +130,22 @@ function _timeWindowStart(frames, endIdx, endTime, windowSec) {
     return lo;
 }
 
+/* --- グラフタップ: 最寄り系列の選択 ---
+   candidates: [{id, y}]（描画座標系のy）。tapY から thresholdPx 以内で
+   最も近い系列の id を返す。範囲外なら null（選択なしでシークのみ）。 */
+function pickNearestByY(candidates, tapY, thresholdPx = 28) {
+    let best = null, bestDist = Infinity;
+    for (const c of candidates) {
+        if (!c || !Number.isFinite(c.y)) continue;
+        const d = Math.abs(c.y - tapY);
+        if (d < bestDist) { bestDist = d; best = c.id; }
+    }
+    return bestDist <= thresholdPx ? best : null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         _percentile, _isIsolatedSpike, _SPIKE_JUMP_DEG, _SPIKE_RETURN_DEG,
-        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart,
+        summarizeJoint, computeRomSummary, robustAbsScale, _timeWindowStart, pickNearestByY,
     };
 }

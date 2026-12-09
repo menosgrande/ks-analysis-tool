@@ -221,7 +221,7 @@
         .apply-btn{background:var(--accent);color:#000;font-weight:bold;border:none;padding:8px;border-radius:4px;cursor:pointer;}
         .note-small{font-size:10px;color:#8b949e;margin-top:5px;}
         .drawer-section-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;border-bottom:1px solid var(--border);padding-bottom:10px;font-weight:bold;}
-        .drawer-close{cursor:pointer;}
+        .drawer-close{cursor:pointer;background:none;border:none;color:inherit;font-size:16px;padding:6px;}
         .checkbox-row{display:flex;align-items:center;gap:10px;font-size:12px;cursor:pointer;}
 
         /* ============================================================
@@ -243,7 +243,7 @@
         /* ============================================================
         Responsive
         ============================================================ */
-        @media(max-width:900px){html,body{overflow:auto}.sidebar{display:none}.viewport-controls{right:6px;top:6px}}
+        @media(max-width:900px){html,body{overflow:auto;overflow-x:hidden}.sidebar{display:none}.viewport-controls{right:6px;top:6px}}
 
         /* ============================================================
         Seekbar
@@ -287,6 +287,7 @@
         .hd-menu-item{
             display:flex;align-items:flex-start;gap:10px;padding:10px 14px;
             cursor:pointer;font-size:12px;transition:background 0.1s;
+            background:none;border:none;color:inherit;font-family:inherit;text-align:left;width:100%;
         }
         .hd-menu-item:hover{background:rgba(255,255,255,0.05);}
         .hd-menu-item > .fas{color:var(--accent);margin-top:2px;width:14px;text-align:center;flex-shrink:0;}
@@ -318,13 +319,13 @@
             padding:14px 16px 10px;border-bottom:1px solid var(--border);
             font-weight:bold;font-size:13px;flex-shrink:0;
         }
-        .export-header-close{cursor:pointer;opacity:0.6;font-size:16px;line-height:1;}
+        .export-header-close{cursor:pointer;opacity:0.6;font-size:16px;line-height:1;background:none;border:none;color:inherit;padding:4px 8px;}
         .export-header-close:hover{opacity:1;}
 
         /* タブ */
         .exp-tabs{display:flex;gap:0;flex-shrink:0;border-bottom:1px solid var(--border);padding:0 12px;}
         .exp-tab{
-            padding:8px 12px;font-size:11px;cursor:pointer;
+            padding:8px 12px;font-size:11px;cursor:pointer;background:none;border:none;font-family:inherit;
             color:#8b949e;border-bottom:2px solid transparent;
             transition:color 0.15s,border-color 0.15s;white-space:nowrap;
         }
@@ -886,3 +887,9 @@
 
             .sidebar { display: none !important; }
         }
+
+        /* ★ Batch4: キーボードフォーカスの可視化 */
+        button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible{
+            outline:2px solid var(--accent);outline-offset:2px;
+        }
+        #graph-overlay{cursor:pointer;touch-action:manipulation;}

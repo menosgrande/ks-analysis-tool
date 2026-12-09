@@ -17,6 +17,7 @@
         showDots: true,
         videoDuration: 0,
         sessionDuration: 0, // ★ Batch3: importしたセッションの動画長（動画未読込時の表示用）
+        historyTrimmed: null, // ★ Batch4: 履歴上限で削除済みの範囲 {fromT,toT,count} | null
         smoothedLandmarks: null,
         hoverJoint: null,
         repeatA: null,
@@ -138,6 +139,7 @@
         state.lastValidFrame = null;
         state.lastReliableLandmarks = null;
         state.poseDropCount = 0; state.poseTotalCount = 0; // ★ M-1: completeness統計もリセット
+        state.historyTrimmed = null; // ★ Batch4
         state.lastWorldLocal = null;
         state.worldOrigin = null;
         state.isEmaResetTriggered = true;
@@ -1382,8 +1384,17 @@
                 _updateFeatureAvailability(); // ★ 入口導線改善④: 初フレーム記録でCSV/ROMを有効化
             }
             if (state.history.length > state.maxHistory) {
-                state.history.splice(0, Math.floor(state.maxHistory * 0.1));
-                console.info('[v14] history trimmed: oldest 10% removed');
+                const removed = state.history.splice(0, Math.max(1, Math.floor(state.maxHistory * 0.1)));
+                // ★ Batch4: 無言削除にせず、削除済み範囲を状態に残す（ROM・export metaに明示）
+                if (removed.length > 0) {
+                    const prev = state.historyTrimmed;
+                    state.historyTrimmed = {
+                        fromT: prev ? prev.fromT : removed[0].t,
+                        toT: removed[removed.length - 1].t,
+                        count: (prev ? prev.count : 0) + removed.length,
+                    };
+                    console.info(`[v14] history trimmed: ${removed.length} frames removed (total ${state.historyTrimmed.count})`);
+                }
             }
             _updateMemoryBadge(state.history.length / state.maxHistory);
         }
@@ -2140,6 +2151,82 @@
         const note = `p98 ±${scale.toFixed(0)}${unit}` + (clippedCount > 0 ? ` / 範囲外${clippedCount}点▲` : '');
         ctx.fillText(note, W - ctx.measureText(note).width - 5, 11);
         ctx.restore();
+    }
+
+
+    /* ★ Batch4: グラフ上のタップで関節選択＋時刻ジャンプ（UX-2原因Bの残り）。
+       窓は Batch2 の時刻基準（直近5秒）と同一の座標系で逆算する。 */
+    function _graphTapSelect(clientX, clientY) {
+        const canvas = _graphCanvas.el;
+        if (!canvas || state.history.length < 2 || state.graphJoints.length === 0) return;
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const W = canvas.width, H = canvas.height;
+        const x = (clientX - rect.left) * (W / rect.width);
+        const y = (clientY - rect.top) * (H / rect.height);
+
+        const WINDOW_SEC = 5;
+        const endTime = video.currentTime || 0;
+        const t0 = endTime - WINDOW_SEC;
+        const tapT = t0 + (x / W) * WINDOW_SEC;
+        const pos = _histBinarySearch(state.history, endTime);
+        const start = _timeWindowStart(state.history, pos, endTime, WINDOW_SEC);
+        if (pos - start < 2) return;
+        const idx = Math.max(start, Math.min(pos - 1, _histBinarySearch(state.history, tapT)));
+
+        // タップ位置に最も近い系列を選ぶ
+        const mode = state.graphMode || 'angle';
+        const candidates = [];
+        if (mode === 'angle') {
+            state.graphJoints.forEach(jointId => {
+                const frame = state.history[idx];
+                const angle = frame.a ? frame.a[jointId] : null;
+                if (angle == null) return;
+                candidates.push({ id: jointId, y: H - (angle / 180) * (H * 0.8) - (H * 0.1) });
+            });
+        } else {
+            const times = [];
+            for (let i = start; i < pos; i++) times.push(state.history[i].t);
+            const allValues = [];
+            const seriesByJoint = {};
+            state.graphJoints.forEach(jointId => {
+                const angleSeries = [];
+                for (let i = start; i < pos; i++) {
+                    const frame = state.history[i];
+                    angleSeries.push(frame.a ? (frame.a[jointId] ?? null) : null);
+                }
+                const vel = _diffSeries(angleSeries, times);
+                const series = (mode === 'velocity') ? vel : _diffSeries(vel, times);
+                seriesByJoint[jointId] = series;
+                series.forEach(v => { if (v != null) allValues.push(v); });
+            });
+            const scale = robustAbsScale(allValues);
+            const k = idx - start;
+            state.graphJoints.forEach(jointId => {
+                const v = seriesByJoint[jointId][k];
+                if (v == null) return;
+                const yRaw = H / 2 - (v / scale) * (H * 0.45);
+                candidates.push({ id: jointId, y: Math.max(3, Math.min(H - 3, yRaw)) });
+            });
+        }
+        const picked = pickNearestByY(candidates, y);
+        if (picked) {
+            const jointDef = allJoints.find(j => j.id === picked);
+            if (jointDef) {
+                state.activeSpotIndex = jointDef.pts[1];
+                refreshJointUI();
+            }
+        }
+        // タップ時刻へシーク（履歴範囲内にクランプ）
+        const lastT = state.history[state.history.length - 1].t;
+        const target = Math.max(state.history[0].t, Math.min(lastT, tapT));
+        seekAndDetect(target);
+    }
+
+    if (_graphCanvas.el) {
+        _graphCanvas.el.addEventListener('pointerdown', (e) => {
+            _graphTapSelect(e.clientX, e.clientY);
+        });
     }
 
     /* --- 角度／角速度／角加速度 表示切替 --- */
@@ -3362,6 +3449,7 @@
     }
 
     function openRomModal() {
+        // ★ Batch4: 開いたら閉じるボタンへフォーカス（キーボード操作の起点）
         if (state.history.length === 0) {
             alert('解析データがありません。動画を再生してから開いてください。');
             return;
@@ -3369,6 +3457,7 @@
         _populateRomScopeOptions();
         renderRomReport();
         document.getElementById('rom-modal').classList.add('open');
+        document.querySelector('#rom-modal .export-header-close')?.focus();
     }
 
     function closeRomModal() {
@@ -3456,7 +3545,9 @@
             const anySpike = data.some(d => d.minSpike || d.maxSpike);
             status.textContent = `${frames.length} フレームを集計` +
                 (rate !== null ? ` / 検出率 ${(rate * 100).toFixed(1)}%（試行 ${state.poseTotalCount} 件）` : '') +
-                (anySpike ? ' / ⚠=孤立スパイク疑い（値は保持）' : '');
+                (anySpike ? ' / ⚠=孤立スパイク疑い（値は保持）' : '') +
+                // ★ Batch4: 履歴上限で削除済みの範囲を明示
+                (state.historyTrimmed ? ` / 履歴上限のため ${_romFmtTime(state.historyTrimmed.toT)} 以前（${state.historyTrimmed.count}件）を削除済み` : '');
         }
     }
 
@@ -3620,6 +3711,7 @@
             document.getElementById('calib-cm-input').value = '';
             document.getElementById('calib-status').textContent = '';
             document.getElementById('calib-input-modal').classList.add('open');
+            document.getElementById('calib-cm-input')?.focus();
         });
     }
 
@@ -3663,6 +3755,7 @@
             const cm = pxDistance / state.calibration.pxPerCm;
             document.getElementById('measure-result-value').textContent = `${cm.toFixed(1)} cm`;
             document.getElementById('measure-result-modal').classList.add('open');
+            document.querySelector('#measure-result-modal .export-header-close')?.focus();
             _calibClearMarkers();
         });
     }
@@ -3737,6 +3830,7 @@ self.onmessage = async function(e) {
             calibration: state.calibration,
             poseTotalCount: state.poseTotalCount,
             poseDropCount: state.poseDropCount,
+            historyTrimmed: state.historyTrimmed,
         });
         const hist  = state.history.slice(); // ★ スナップショット（書き出し中の変更を隔離）
         const chunks = [];
@@ -3832,6 +3926,7 @@ self.onmessage = async function(e) {
             state.poseTotalCount = meta.poseStats.total;
             state.poseDropCount = meta.poseStats.drop;
         }
+        state.historyTrimmed = meta.historyTrimmed; // ★ Batch4
         if (meta.videoFile) state.currentFileName = meta.videoFile;
         state.sessionDuration = meta.duration ||
             (state.history.length ? state.history[state.history.length - 1].t : 0);
@@ -4024,6 +4119,7 @@ self.onmessage = async function(e) {
         if (aEl) aEl.textContent = fmt(state.repeatA);
         if (bEl) bEl.textContent = fmt(state.repeatB);
         document.getElementById('export-modal').classList.add('open');
+        document.querySelector('#export-modal .export-header-close')?.focus(); // ★ Batch4
     }
     
     function closeExportModal() {
@@ -4622,10 +4718,23 @@ self.onmessage = async function(e) {
        キーボードショートカット (v15i UX強化)
     ============================================================ */
     document.addEventListener('keydown', (e) => {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        // ★ Batch4: Escape は入力欄フォーカス中でも「閉じる」として効かせる
+        if (e.code === 'Escape') {
+            const isOpen = (id) => document.getElementById(id)?.classList.contains('open');
+            if (isOpen('calib-input-modal')) { cancelTwoPointCapture(); return; }
+            if (isOpen('measure-result-modal')) { closeMeasureResult(); return; }
+            if (isOpen('rom-modal')) { closeRomModal(); return; }
+            if (isOpen('export-modal')) { closeExportModal(); return; }
+            if (document.getElementById('hd-data-menu')?.classList.contains('open')) { closeDataMenu(); return; }
+            if (isOpen('settings-drawer')) { toggleSettings(); return; }
+            if (document.getElementById('joint-accordion')?.classList.contains('mobile-open')) { toggleMobileSidebar(); return; }
+            clearRepeat();
+            return;
+        }
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
         if (document.getElementById('export-modal').classList.contains('open')) return;
-        if (document.getElementById('settings-drawer').classList.contains('open') && e.code !== 'Escape') return;
+        if (document.getElementById('settings-drawer').classList.contains('open')) return;
 
         switch (e.code) {
             case 'Space':
@@ -4647,12 +4756,7 @@ self.onmessage = async function(e) {
                 setRepeatB();
                 break;
             case 'KeyC':
-            case 'Escape':
-                if (e.code === 'Escape' && document.getElementById('settings-drawer').classList.contains('open')) {
-                    toggleSettings();
-                } else {
-                    clearRepeat();
-                }
+                clearRepeat();
                 break;
             case 'KeyS':
                 saveSegment();
