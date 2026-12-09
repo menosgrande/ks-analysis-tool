@@ -382,6 +382,7 @@
         .rom-table td{padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap;}
         .rom-table tr:hover td{background:var(--bg-base);}
         .rom-highlight{color:var(--accent);font-weight:bold;}
+        .rom-spike{color:#f0883e;font-size:10px;}
 
         /* 実寸(cm)キャリブレーション / 距離計測 */
         #calib-input-modal, #measure-result-modal{
