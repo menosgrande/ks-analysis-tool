@@ -75,6 +75,17 @@ Heavy: 最高精度（高負荷）
             <p class="note-small">※適用すると解析履歴がリセットされます</p>
         </div>
 
+        <!-- 履歴上限 -->
+        <div class="setting-group">
+            <div class="setting-label"><span>履歴の保持上限</span></div>
+            <select id="history-cap-select" class="btn-global full-width bg-base mb-8" aria-label="履歴の保持上限">
+                <option value="18000" selected>18,000件（約10分）</option>
+                <option value="36000">36,000件（約20分）</option>
+                <option value="54000">54,000件（約30分）</option>
+            </select>
+            <p class="note-small">※上限を増やすとメモリ使用量が増えます。変更は即時反映されます</p>
+        </div>
+
         <!-- 解析設定 -->
         <div class="setting-group">
             <div class="setting-label"><span>解析設定</span></div>

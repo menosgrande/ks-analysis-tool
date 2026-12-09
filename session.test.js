@@ -124,3 +124,11 @@ test('historyTrimmed: meta往復で保持され、不正値は落とされる', 
     const bad = normalizeSessionMeta({ historyTrimmed: { fromT: 5, toT: 1 } }, JOINTS);
     assert.equal(bad.historyTrimmed, null);
 });
+
+test('maxHistory: 許容値のみ復元される', () => {
+    const meta = buildSessionMeta({ maxHistory: 36000 });
+    assert.equal(meta.settings.maxHistory, 36000);
+    assert.equal(normalizeSessionMeta(meta, JOINTS).settings.maxHistory, 36000);
+    const bad = normalizeSessionMeta({ settings: { maxHistory: 12345 } }, JOINTS);
+    assert.equal(bad.settings.maxHistory, null);
+});
