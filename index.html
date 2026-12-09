@@ -98,6 +98,18 @@ Heavy: 最高精度（高負荷）
             </div>
             <input type="range" id="ema-slider" min="0.05" max="0.95" step="0.05" value="0.5" class="full-width">
 
+            <!-- 後処理パイプライン -->
+            <div class="setting-label">
+                <span data-tip="記録済みの角度系列への後処理。グラフ・ROM・CSVに適用されます（生の角度は保持されます）
+標準: 短い欠損の補間＋スパイク除去＋ゼロ位相Butterworth（研究系ツールの標準構成）
+One Euro: 速度適応型の平滑化（静止時は強く、速い動きでは遅れない）">後処理 ℹ</span>
+            </div>
+            <select id="postprocess-select" class="btn-global full-width bg-base mb-8" aria-label="角度系列の後処理">
+                <option value="none" selected>なし（生値）</option>
+                <option value="standard">標準パイプライン（補間＋スパイク除去＋Butterworth）</option>
+                <option value="oneeuro">One Euro（速度適応平滑化）</option>
+            </select>
+
             <!-- Visibility -->
             <div class="setting-label">
                 <span data-tip="信頼度がこの値を下回る関節は

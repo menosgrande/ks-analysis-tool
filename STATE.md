@@ -847,6 +847,16 @@ aria-label/data-tip欠落）がないか軽くスキャンしたが、該当な�
 - `formatTime` を pose-math.js へ移動
 - 挙動は不変（テスト78件、ハーネスでグラフタップ角度/微分モード・CSV出力を確認）。残る主な未切り出しは描画（2D/3D）・録画・シークバー等のDOM依存処理で、純粋ロジックの切り出しはほぼ完了
 
+**標準後処理パイプラインの導入（2026-12-09、競合比較を受けたユーザー指示）**
+
+競合比較（Kinovea/Sports2D/Pose2Sim/FreeMoCap/AthleteGuard等、レポートは作業側 COMPARISON.md）で確認した業界標準「補間 → フィルタ → 外れ値除去」を組み込んだ。
+
+- `pose-math.js` に `interpolateGaps`（0.2秒以下の欠損のみ線形補間）、`hampelFilter`（MAD基準のスパイク除去）、`butterworthZeroPhase`（2次・前後方向適用で位相遅れなし）、`oneEuroSeries`（速度適応型）、`medianDt` を追加
+- `analysis.js` に `postProcessAngleSeries` / `applyPostProcessing` を追加。モードは `none`（既定・現行）/ `standard`（補間→Hampel→Butterworth 6Hz）/ `oneeuro`。パラメータは初期値で、B-1実データ評価で再調整する前提
+- 設定ドロワーに「後処理」選択を追加。グラフ（角度・微分・タップ判定）・ROM・CSVに適用され、生データ（history.a / a0）は書き換えないためいつでも戻せる。セッションメタにも保存・復元
+- `tools/filter-eval.js` の候補に oneeuro / bw6 / std を追加（座標レベル。One Euroのbetaは座標スケール用に別値）
+- 検証: テスト84件、ハーネスでスパイク除去・補間・ROM/CSV反映・生値不変を確認。合成データ実走では bw6/std はROM差0でジッタ同等（合成ノイズが小さいため差は小さい。実データ評価が本番）
+
 ---
 
 ## Part 2: Pose診断ツール (`pose_diagnostics/`) — 調査ログ

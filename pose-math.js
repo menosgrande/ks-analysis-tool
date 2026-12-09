@@ -213,9 +213,153 @@ function formatTime(s) {
     return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
 }
 
+/* --- 標準後処理パイプライン（競合比較で確認した業界標準手法） ---
+   研究系ツール（Sports2D/Pose2Sim）の標準は「補間 → フィルタ → 外れ値除去」。
+   ブラウザ系では速度適応型の One Euro Filter が定番。ここでは純粋関数として
+   実装し、適用は analysis.js の postProcessAngleSeries が担う。
+   いずれも null（欠損）を保持し、推測で埋めるのは interpolateGaps の
+   明示的な短ギャップ補間のみ。 */
+
+function interpolateGaps(series, times, maxGapSec) {
+    const out = series.slice();
+    const n = series.length;
+    let i = 0;
+    while (i < n) {
+        if (out[i] != null) { i++; continue; }
+        let j = i;
+        while (j < n && out[j] == null) j++;
+        // [i, j) が null 区間。前後に値があり、欠損時間（区間幅−通常の1フレーム分）が
+        // maxGapSec 以下なら線形補間する
+        const dt = medianDt(times) || 0;
+        if (i > 0 && j < n && (times[j] - times[i - 1] - dt) <= maxGapSec) {
+            const v0 = out[i - 1], v1 = out[j];
+            const t0 = times[i - 1], t1 = times[j];
+            for (let k = i; k < j; k++) {
+                out[k] = v0 + (v1 - v0) * ((times[k] - t0) / (t1 - t0));
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
+function hampelFilter(series, halfWindow, nSigma) {
+    const hw = halfWindow ?? 3;
+    const ns = nSigma ?? 3;
+    const out = series.slice();
+    const n = series.length;
+    for (let i = 0; i < n; i++) {
+        if (series[i] == null) continue;
+        const win = [];
+        for (let k = Math.max(0, i - hw); k <= Math.min(n - 1, i + hw); k++) {
+            if (series[k] != null) win.push(series[k]);
+        }
+        if (win.length < 3) continue;
+        const med = medianValue(win);
+        const mad = medianValue(win.map(v => Math.abs(v - med)));
+        const sigma = 1.4826 * mad;
+        // MAD=0（窓内がほぼ一定）のときは中央値からの逸脱自体を外れ値とみなす
+        const threshold = sigma > 0 ? ns * sigma : 0;
+        if (Math.abs(series[i] - med) > threshold) out[i] = med;
+    }
+    return out;
+}
+
+/* 2次Butterworth低域通過のゼロ位相適用（前後方向に通す filtfilt 相当）。
+   null区間で分割し、連続区間ごとに反射パディングで端効果を抑える。
+   短い区間（5点未満）はそのまま返す。 */
+function _butterworthCoeffs(cutoffHz, sampleRate) {
+    const w = Math.tan(Math.PI * cutoffHz / sampleRate);
+    const w2 = w * w;
+    const d = 1 + Math.SQRT2 * w + w2;
+    return {
+        b0: w2 / d, b1: 2 * w2 / d, b2: w2 / d,
+        a1: 2 * (w2 - 1) / d, a2: (w2 - Math.SQRT2 * w + 1) / d,
+    };
+}
+
+function _butterworthPass(x, c) {
+    const y = new Array(x.length);
+    let x1 = x[0], x2 = x[0], y1 = x[0], y2 = x[0];
+    for (let i = 0; i < x.length; i++) {
+        const xi = x[i];
+        const yi = c.b0 * xi + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2;
+        y[i] = yi;
+        x2 = x1; x1 = xi; y2 = y1; y1 = yi;
+    }
+    return y;
+}
+
+function butterworthZeroPhase(series, cutoffHz, sampleRate) {
+    if (!(sampleRate > 0) || !(cutoffHz > 0) || cutoffHz >= sampleRate / 2) return series.slice();
+    const c = _butterworthCoeffs(cutoffHz, sampleRate);
+    const out = series.slice();
+    const n = series.length;
+    let i = 0;
+    while (i < n) {
+        if (series[i] == null) { i++; continue; }
+        let j = i;
+        while (j < n && series[j] != null) j++;
+        const seg = series.slice(i, j);
+        if (seg.length >= 5) {
+            const pad = Math.min(10, seg.length - 1);
+            const left = [];
+            for (let k = pad; k >= 1; k--) left.push(2 * seg[0] - seg[k]);
+            const right = [];
+            for (let k = 1; k <= pad; k++) right.push(2 * seg[seg.length - 1] - seg[seg.length - 1 - k]);
+            const ext = left.concat(seg, right);
+            let y = _butterworthPass(ext, c);
+            y = _butterworthPass(y.slice().reverse(), c).reverse();
+            for (let k = 0; k < seg.length; k++) out[i + k] = y[pad + k];
+        }
+        i = j;
+    }
+    return out;
+}
+
+/* One Euro Filter（Casiez et al., CHI 2012）: 速度適応型低域通過。
+   静止時は強く平滑化し、高速動作時はカットオフを上げて遅れを避ける。
+   nullで状態をリセットし、次の有効値から再開する。 */
+function oneEuroSeries(series, times, opts) {
+    const minCutoff = (opts && opts.minCutoff) ?? 1.0;
+    const beta = (opts && opts.beta) ?? 0.01;
+    const dCutoff = (opts && opts.dCutoff) ?? 1.0;
+    const alpha = (dt, cutoff) => {
+        const r = 2 * Math.PI * cutoff * dt;
+        return r / (r + 1);
+    };
+    const out = new Array(series.length).fill(null);
+    let xPrev = null, dxPrev = 0, tPrev = null;
+    for (let i = 0; i < series.length; i++) {
+        const v = series[i];
+        if (v == null) { xPrev = null; dxPrev = 0; tPrev = null; continue; }
+        if (xPrev === null) { out[i] = v; xPrev = v; tPrev = times[i]; continue; }
+        const dt = Math.max(times[i] - tPrev, 1e-6);
+        const dx = (v - xPrev) / dt;
+        const aD = alpha(dt, dCutoff);
+        const dxHat = aD * dx + (1 - aD) * dxPrev;
+        const cutoff = minCutoff + beta * Math.abs(dxHat);
+        const a = alpha(dt, cutoff);
+        const xHat = a * v + (1 - a) * xPrev;
+        out[i] = xHat;
+        xPrev = xHat; dxPrev = dxHat; tPrev = times[i];
+    }
+    return out;
+}
+
+function medianDt(times) {
+    const dts = [];
+    for (let i = 1; i < times.length; i++) {
+        const d = times[i] - times[i - 1];
+        if (d > 0 && d <= _MAX_DT_GAP) dts.push(d);
+    }
+    return dts.length ? medianValue(dts) : null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { calcAngle3D, isReliablePoint, _diffSeries, _MAX_DT_GAP,
         clampEmaAlpha, _EMA_ALPHA_MIN, _EMA_ALPHA_MAX, hasFreshWorld, poseDetectionRate,
         boneSegmentLength, medianValue, isBoneConsistent, applySavitzkyGolay, emaSeries, jitterRms, formatTime,
+        interpolateGaps, hampelFilter, butterworthZeroPhase, oneEuroSeries, medianDt,
     };
 }

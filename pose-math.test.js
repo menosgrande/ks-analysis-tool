@@ -227,3 +227,43 @@ test('formatTime: mm:ss形式', () => {
     assert.equal(formatTime(65), '01:05');
     assert.equal(formatTime(600), '10:00');
 });
+
+test('interpolateGaps: 短い欠損だけ線形補間し、長い欠損は残す', () => {
+    const { interpolateGaps } = require('./pose-math.js');
+    const times = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 1.5, 1.6];
+    const out = interpolateGaps([0, null, null, 30, 40, null, null, 80], times, 0.2);
+    assert.ok(Math.abs(out[1] - 10) < 1e-9);
+    assert.ok(Math.abs(out[2] - 20) < 1e-9);
+    assert.equal(out[5], null); // 0.5→1.5 の区間は0.2秒超なので補間しない
+    assert.equal(out[6], null);
+});
+
+test('hampelFilter: 孤立スパイクを中央値に置換する', () => {
+    const { hampelFilter } = require('./pose-math.js');
+    const out = hampelFilter([10, 10, 10, 50, 10, 10, 10], 3, 3);
+    assert.equal(out[3], 10);
+    assert.equal(out[0], 10);
+});
+
+test('butterworthZeroPhase: 高周波ノイズを抑え、位相遅れを作らない', () => {
+    const { butterworthZeroPhase } = require('./pose-math.js');
+    const sr = 30;
+    const clean = Array.from({ length: 90 }, (_, i) => 50 + 40 * Math.sin(2 * Math.PI * i / 30));
+    const noisy = clean.map((v, i) => v + (i % 2 === 0 ? 3 : -3));
+    const out = butterworthZeroPhase(noisy, 6, sr);
+    const err = (a) => Math.sqrt(a.reduce((s, v, i) => s + (v - clean[i]) ** 2, 0) / a.length);
+    assert.ok(err(out) < err(noisy) / 2, 'ノイズが半分以下に');
+    const peakIdx = out.indexOf(Math.max(...out));
+    assert.ok(Math.abs(peakIdx - 7) <= 1 || Math.abs(peakIdx - 37) <= 1 || Math.abs(peakIdx - 67) <= 1, 'ピーク位置がずれない');
+});
+
+test('oneEuroSeries: 静止時のジッタを抑え、ステップには速く追従する', () => {
+    const { oneEuroSeries, jitterRms } = require('./pose-math.js');
+    const times = Array.from({ length: 60 }, (_, i) => i / 30);
+    const still = times.map((_, i) => 50 + (i % 2 === 0 ? 1.5 : -1.5));
+    const outStill = oneEuroSeries(still, times, { minCutoff: 1.0, beta: 0.01, dCutoff: 1.0 });
+    assert.ok(jitterRms(outStill) < jitterRms(still) / 3);
+    const step = times.map((_, i) => (i < 30 ? 0 : 90));
+    const outStep = oneEuroSeries(step, times, { minCutoff: 1.0, beta: 0.01, dCutoff: 1.0 });
+    assert.ok(outStep[35] > 80, 'ステップ後5フレームで90%近くまで追従');
+});
