@@ -62,7 +62,7 @@ function anglesForVariant(frames, variant) {
             case 'sg7': return applySavitzkyGolay(series, 7);
             case 'sg9': return applySavitzkyGolay(series, 9);
             case 'oneeuro': return oneEuroSeries(series, times, { minCutoff: 1.0, beta: 5, dCutoff: 1.0 }); // 座標(m)スケール用。本体の角度レベル適用とはbetaが異なる
-            case 'bw6': return dt ? butterworthZeroPhase(series, 6, 1 / dt) : series.slice();
+            case 'bw5': return dt ? butterworthZeroPhase(series, _POSTPROCESS_PARAMS.butterworthCutoffHz, 1 / dt) : series.slice();
             case 'std': {
                 let x = interpolateGaps(series, times, _POSTPROCESS_PARAMS.maxGapSec);
                 x = hampelFilter(x, _POSTPROCESS_PARAMS.hampelHalfWindow, _POSTPROCESS_PARAMS.hampelSigma);
@@ -133,7 +133,7 @@ function main() {
         console.error(`world座標を持つフレームが不足しています（${frames.length}件）。動画解析後のセッションJSONを指定してください。`);
         process.exit(1);
     }
-    const variants = ['raw', 'ema0.3', 'ema0.5', 'ema0.7', 'sg5', 'sg7', 'sg9', 'oneeuro', 'bw6', 'std'];
+    const variants = ['raw', 'ema0.3', 'ema0.5', 'ema0.7', 'sg5', 'sg7', 'sg9', 'oneeuro', 'bw5', 'std'];
     const byVariant = {};
     for (const v of variants) byVariant[v] = anglesForVariant(frames, v);
 
